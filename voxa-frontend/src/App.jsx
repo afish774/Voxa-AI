@@ -152,12 +152,16 @@ function WeatherCard({ data, theme }) {
           rotateY: { type: "spring", stiffness: 150, damping: 20 },
         }}
         style={{
-          width: "clamp(240px, 18vw, 280px)", height: "clamp(240px, 18vw, 280px)",
-          borderRadius: 40, background: theme.dropdownBg, border: `1px solid ${theme.dropdownBorder}`,
-          boxShadow: `0 40px 80px -20px rgba(0,0,0,0.4), inset 0 2px 0 rgba(255,255,255,0.1)`,
-          padding: "clamp(20px, 2vw, 28px)", display: "flex", flexDirection: "column", justifyContent: "space-between",
+          width: "min(85vw, 320px)",
+          height: "min(85vw, 320px)",
+          borderRadius: "clamp(24px, 6vw, 36px)",
+          background: theme.dropdownBg,
+          border: `1px solid ${theme.dropdownBorder}`,
+          boxShadow: `0 30px 60px -20px rgba(0,0,0,0.5), inset 0 1px 1px rgba(255,255,255,0.15)`,
+          padding: "clamp(20px, 5vw, 28px)", display: "flex", flexDirection: "column", justifyContent: "space-between",
           color: theme.text, position: "relative", overflow: "hidden",
-          cursor: "grab", userSelect: "none", transformStyle: "preserve-3d"
+          cursor: "grab", userSelect: "none", transformStyle: "preserve-3d",
+          backdropFilter: "blur(30px) saturate(150%)", WebkitBackdropFilter: "blur(30px) saturate(150%)"
         }}
       >
         <div style={{ position: "absolute", inset: 0, background: overlayGradient, pointerEvents: "none", zIndex: 1, borderRadius: 40 }} />
@@ -187,23 +191,23 @@ function WeatherCard({ data, theme }) {
 
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", zIndex: 5, transform: "translateZ(20px)" }}>
           <div>
-            <h4 style={{ margin: 0, fontSize: "clamp(14px, 1vw, 16px)", fontWeight: 700, opacity: 0.9, letterSpacing: "0.02em" }}>{data?.location}</h4>
-            <p style={{ margin: 0, fontSize: "clamp(11px, 0.8vw, 13px)", color: theme.textMuted, marginTop: 4 }}>Live Weather</p>
+            <h4 style={{ margin: 0, fontSize: "clamp(16px, 4vw, 18px)", fontWeight: 700, opacity: 0.9, letterSpacing: "0.02em", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", maxWidth: "min(45vw, 180px)" }}>{data?.location}</h4>
+            <p style={{ margin: 0, fontSize: "clamp(13px, 3.5vw, 14px)", color: theme.textMuted, marginTop: 4 }}>Live Weather</p>
           </div>
 
           <motion.span
             animate={isSunny ? { rotate: 360 } : isWindy ? { x: [-5, 5, -5] } : {}}
             transition={isSunny ? { duration: 10, repeat: Infinity, ease: "linear" } : isWindy ? { duration: 2, repeat: Infinity, ease: "easeInOut" } : {}}
             whileTap={isNight ? { scale: 1.1, filter: "drop-shadow(0px 0px 24px rgba(255,255,255,0.9))" } : { scale: 0.9 }}
-            style={{ fontSize: "clamp(32px, 2.5vw, 40px)", display: "inline-block", filter: "drop-shadow(0 4px 12px rgba(0,0,0,0.2))", cursor: isNight ? "pointer" : "default" }}
+            style={{ fontSize: "clamp(36px, 10vw, 44px)", display: "inline-block", filter: "drop-shadow(0 6px 12px rgba(0,0,0,0.3))", cursor: isNight ? "pointer" : "default" }}
           >
             {emoji}
           </motion.span>
         </div>
 
         <motion.div style={{ zIndex: 5, x: textX, y: textY, transformStyle: "preserve-3d" }}>
-          <h1 style={{ margin: 0, fontSize: "clamp(60px, 5vw, 80px)", fontWeight: 200, letterSpacing: "-0.04em", lineHeight: 1, transform: "translateZ(30px)" }}>{data?.temp}°</h1>
-          <p style={{ margin: 0, fontSize: "clamp(18px, 1.4vw, 22px)", fontWeight: 600, color: theme.textMuted, marginTop: 4, transform: "translateZ(15px)" }}>{data?.condition}</p>
+          <h1 style={{ margin: 0, fontSize: "clamp(64px, 16vw, 90px)", fontWeight: 200, letterSpacing: "-0.04em", lineHeight: 1, transform: "translateZ(30px)" }}>{data?.temp}°</h1>
+          <p style={{ margin: 0, fontSize: "clamp(18px, 4.5vw, 22px)", fontWeight: 600, color: theme.textMuted, marginTop: 4, transform: "translateZ(15px)" }}>{data?.condition}</p>
         </motion.div>
       </motion.div>
     </div>
@@ -255,12 +259,22 @@ function WaveCanvas({ phase, ribbonSplit, isAppMuted }) {
         { yOff: h * 0.10, f: 1.75, ph: 3.8, aS: 0.55, thickness: h * 0.016, ci: [3, 0], alpha: 0.28 },
       ];
 
+      // 🚀 THE FIX: Dynamic scaling for mobile aspect ratios
+      // This prevents the amplitude from growing massive and "folding" on tall screens,
+      // and stretches the waves out horizontally so they look smooth.
+      const isMobile = w < h;
+      const baseDim = isMobile ? w * 1.6 : h;
+      const freqScale = isMobile ? 0.5 : 1.0;
+
       ctx.globalCompositeOperation = "screen";
       ribbons.forEach((ribbon) => {
-        const points = []; const amp = h * s.currentAmplitude;
+        const points = []; const amp = baseDim * s.currentAmplitude;
         for (let i = -10; i <= steps + 10; i++) {
           const n = i / steps;
-          const osc = Math.sin(n * Math.PI * 2.2 * ribbon.f + time + ribbon.ph) * amp * ribbon.aS * 0.55 + Math.sin(n * Math.PI * 3.7 * ribbon.f + time * 0.67 + ribbon.ph * 1.3) * amp * ribbon.aS * 0.28 + Math.sin(n * Math.PI * 6.1 + time * 0.42 + ribbon.ph * 0.8) * amp * ribbon.aS * 0.12;
+          // 🚀 THE FIX: Applying freqScale to the sine wave calculation
+          const osc = Math.sin(n * Math.PI * 2.2 * ribbon.f * freqScale + time + ribbon.ph) * amp * ribbon.aS * 0.55
+            + Math.sin(n * Math.PI * 3.7 * ribbon.f * freqScale + time * 0.67 + ribbon.ph * 1.3) * amp * ribbon.aS * 0.28
+            + Math.sin(n * Math.PI * 6.1 * freqScale + time * 0.42 + ribbon.ph * 0.8) * amp * ribbon.aS * 0.12;
           const hX = w * n; const hY = hBaseY + ribbon.yOff + osc;
           const vX = vBaseX + (ribbon.yOff * 0.4) + (osc * 0.7); const vY = h * n;
           points.push([lerp(hX, vX, sp), lerp(hY, vY, sp)]);
@@ -301,7 +315,7 @@ function WaveCanvas({ phase, ribbonSplit, isAppMuted }) {
 }
 
 // ─────────────────────────────────────────────
-// SPATIAL CAMERA WINDOW
+// SPATIAL CAMERA WINDOW (Mobile Premium Upgrade)
 // ─────────────────────────────────────────────
 function SpatialCameraWindow({ isActive, onClose, videoRef }) {
   useEffect(() => {
@@ -333,40 +347,40 @@ function SpatialCameraWindow({ isActive, onClose, videoRef }) {
         <motion.div
           style={{
             position: "fixed", inset: 0, zIndex: 200, display: "flex",
-            alignItems: "center", justifyContent: "flex-end",
-            paddingRight: "clamp(20px, 5vw, 60px)", pointerEvents: "none"
+            alignItems: "center", justifyContent: "center",
+            padding: "env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)",
+            pointerEvents: "none"
           }}
         >
           <motion.div
-            initial={{ opacity: 0, x: 100, scale: 0.95 }}
-            animate={{ opacity: 1, x: 0, scale: 1 }}
-            exit={{ opacity: 0, x: 50, scale: 0.95, transition: { duration: 0.2 } }}
+            initial={{ opacity: 0, y: 50, scale: 0.95 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 30, scale: 0.95, transition: { duration: 0.2 } }}
             transition={{ type: "spring", stiffness: 350, damping: 30 }}
             style={{
               pointerEvents: "auto",
-              width: "clamp(280px, 25vw, 380px)",
-              height: "clamp(400px, 60vh, 580px)",
-              borderRadius: 36,
-              border: "1.5px solid rgba(255,255,255,0.2)",
-              boxShadow: "0 40px 100px rgba(0,0,0,0.8), inset 0 0 0 1px rgba(255,255,255,0.1)",
+              width: "min(92vw, 420px)",
+              height: "min(80dvh, 600px)",
+              borderRadius: "clamp(24px, 5vw, 40px)",
+              border: "1px solid rgba(255,255,255,0.15)",
+              boxShadow: "0 40px 100px rgba(0,0,0,0.8), inset 0 1px 1px rgba(255,255,255,0.15)",
               position: "relative", overflow: "hidden", display: "flex",
-              flexDirection: "column", justifyContent: "space-between", padding: 20,
+              flexDirection: "column", justifyContent: "space-between", padding: "clamp(12px, 4vw, 24px)",
               background: "#000"
             }}
           >
             <video id="voxa-camera-feed" ref={videoRef} autoPlay playsInline muted style={{ position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "cover", zIndex: 0 }} />
+
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", zIndex: 10 }}>
-              <div style={{ background: "rgba(0,0,0,0.45)", backdropFilter: "blur(16px)", padding: "8px 16px", borderRadius: 999, color: "#fff", fontSize: 12, fontWeight: 600, letterSpacing: "0.08em", display: "flex", alignItems: "center", border: "1px solid rgba(255,255,255,0.1)" }}>
-                <span style={{ display: "inline-block", width: 8, height: 8, background: "#22c55e", borderRadius: "50%", marginRight: 8, animation: "dotBeat 1.5s infinite" }} />
-                VISION
-              </div>
-              <button onClick={onClose} style={{ background: "rgba(255,255,255,0.15)", backdropFilter: "blur(16px)", border: "1px solid rgba(255,255,255,0.2)", width: 40, height: 40, borderRadius: "50%", color: "#fff", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", outline: "none", transition: "background 0.2s" }}>
-                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+              <button onClick={onClose} style={{ background: "rgba(255,255,255,0.15)", backdropFilter: "blur(20px) saturate(150%)", WebkitBackdropFilter: "blur(20px) saturate(150%)", border: "1px solid rgba(255,255,255,0.2)", width: 44, height: 44, borderRadius: "50%", color: "#fff", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", outline: "none", transition: "background 0.2s" }}>
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
               </button>
             </div>
+
             <motion.div animate={{ y: ["-10%", "600%", "-10%"] }} transition={{ duration: 4, ease: "linear", repeat: Infinity }} style={{ position: "absolute", top: "10%", left: 0, right: 0, height: 2, background: "linear-gradient(90deg, transparent, rgba(255,255,255,0.8), transparent)", boxShadow: "0 0 20px 2px rgba(255,255,255,0.6)" }} />
+
             <div style={{ display: "flex", justifyContent: "center", zIndex: 10, paddingBottom: 10 }}>
-              <p style={{ color: "rgba(255,255,255,0.9)", fontSize: 13, fontWeight: 400, letterSpacing: "0.02em", background: "rgba(0,0,0,0.5)", padding: "12px 24px", borderRadius: 999, backdropFilter: "blur(12px)", border: "1px solid rgba(255,255,255,0.1)", textAlign: "center" }}>
+              <p style={{ color: "rgba(255,255,255,0.9)", fontSize: 14, fontWeight: 500, letterSpacing: "0.02em", background: "rgba(0,0,0,0.5)", padding: "12px 28px", borderRadius: 999, backdropFilter: "blur(16px)", WebkitBackdropFilter: "blur(16px)", border: "1px solid rgba(255,255,255,0.15)", textAlign: "center" }}>
                 Point & Ask
               </p>
             </div>
@@ -391,9 +405,9 @@ function QuerySlider({ theme, onSelect }) {
   }, []);
 
   return (
-    <div style={{ position: "relative", height: "clamp(28px,3.6vw,44px)", overflow: "hidden", width: "100%", marginTop: "0.8em", cursor: "pointer" }} onClick={() => onSelect(SAMPLE_QUERIES[idx])}>
+    <div style={{ position: "relative", height: "clamp(24px, 3vw, 32px)", overflow: "hidden", width: "100%", marginTop: "6px", cursor: "pointer" }} onClick={() => onSelect(SAMPLE_QUERIES[idx])}>
       <AnimatePresence mode="wait">
-        <motion.p key={idx} initial={{ opacity: 0, y: 26 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -26 }} transition={{ duration: 0.5, ease: [0.16, 1, 0.3, 1] }} style={{ position: "absolute", width: "100%", textAlign: "inherit", fontSize: "clamp(12px,1.7vw,18px)", color: theme.textMuted, fontWeight: 400, letterSpacing: "-0.01em", lineHeight: 1.4, transition: "color 0.2s" }} onMouseEnter={(e) => e.target.style.color = theme.text} onMouseLeave={(e) => e.target.style.color = theme.textMuted}>
+        <motion.p key={idx} initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -20 }} transition={{ duration: 0.5, ease: [0.16, 1, 0.3, 1] }} style={{ position: "absolute", width: "100%", textAlign: "inherit", fontSize: "clamp(13px, 1.5vw, 15px)", color: theme.textMuted, fontWeight: 400, letterSpacing: "-0.01em", lineHeight: 1.4, transition: "color 0.2s" }} onMouseEnter={(e) => e.target.style.color = theme.text} onMouseLeave={(e) => e.target.style.color = theme.textMuted}>
           "{SAMPLE_QUERIES[idx]}"
         </motion.p>
       </AnimatePresence>
@@ -476,18 +490,17 @@ function InputField({ theme, icon, placeholder, type = "text", defaultValue, onC
           width: "100%", padding: "14px 18px 14px 44px", borderRadius: 14,
           border: `1px solid ${isFocused ? "#7c3aed" : theme.inputBorder}`,
           background: theme.inputBg, color: disabled ? theme.textMuted : theme.text,
-          fontSize: "16px", // 🚀 Fixed to 16px to prevent iOS auto-zoom
+          fontSize: "16px",
           outline: "none", fontFamily: "inherit", transition: "all 0.2s cubic-bezier(0.16,1,0.3,1)",
           boxShadow: isFocused ? "0 0 0 3px rgba(124,58,237,0.15)" : "none",
           cursor: disabled ? "not-allowed" : "text",
-          WebkitAppearance: "none" // Removes default iOS styling
+          WebkitAppearance: "none"
         }}
       />
     </div>
   );
 }
 
-// Profile Screen
 function ProfileScreen({ theme, user, userName, setUserName }) {
   const [tempName, setTempName] = useState(userName);
   const handleSave = () => {
@@ -702,7 +715,7 @@ function Navbar({ theme, isDark, onToggleTheme, ribbonSplit, isAppMuted, isCamer
   });
 
   return (
-    <div style={{ position: "fixed", top: 24, left: 0, right: 0, zIndex: 100, display: "flex", justifyContent: "center", pointerEvents: "none" }}>
+    <div style={{ position: "fixed", top: "clamp(16px, 3vh, 24px)", left: 0, right: 0, zIndex: 100, display: "flex", justifyContent: "center", pointerEvents: "none" }}>
       <motion.nav
         initial={false}
         animate={{ width: isExpanded ? "auto" : 44, background: isAppMuted ? "rgba(0,0,0,0.6)" : theme.navBg, borderColor: isAppMuted ? "rgba(255,255,255,0.15)" : theme.navBorder }}
@@ -1090,14 +1103,12 @@ export default function VoiceAssistant({ user, onLogout }) {
   }, []);
 
   return (
-    // 🚀 Changed height to 100dvh to fix Safari bottom bar overlap
     <div style={{
       position: "fixed", inset: 0, width: "100vw", height: "100dvh", background: "#000",
       overflow: "hidden", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center",
       fontFamily: "'Inter', -apple-system, BlinkMacSystemFont, sans-serif",
       WebkitFontSmoothing: "antialiased", MozOsxFontSmoothing: "grayscale",
     }}>
-      {/* 🚀 Added anti-bounce overscroll-behavior and tap-highlight removal for native feel */}
       <style>{`
         html, body { margin: 0; padding: 0; background: #000; overscroll-behavior-y: none; }
         * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
@@ -1126,7 +1137,7 @@ export default function VoiceAssistant({ user, onLogout }) {
               backdropFilter: "blur(48px)", WebkitBackdropFilter: "blur(48px)",
               border: `1px solid rgba(255,255,255,0.15)`,
               borderRadius: 40, padding: 28, display: "flex", flexDirection: "column", color: theme.text,
-              overflowY: "auto", WebkitOverflowScrolling: "touch", // 🚀 Native momentum scrolling on iOS
+              overflowY: "auto", WebkitOverflowScrolling: "touch",
               boxShadow: "0 40px 100px rgba(0,0,0,0.6), inset 0 1px 1px rgba(255,255,255,0.2)"
             }}
           >
@@ -1144,13 +1155,12 @@ export default function VoiceAssistant({ user, onLogout }) {
             exit={{ opacity: 0, y: 40, scale: 0.95, filter: "blur(8px)", transition: { duration: 0.25 } }}
             transition={{ type: "spring", stiffness: 250, damping: 28 }}
             style={{
-              // 🚀 Capped height at 85dvh for better mobile modal sizing
               position: "absolute", zIndex: 100, width: "min(90vw, 540px)", maxHeight: "85dvh",
               background: isDark ? "rgba(15,15,20,0.65)" : "rgba(250,250,252,0.65)",
               backdropFilter: "blur(48px)", WebkitBackdropFilter: "blur(48px)",
               border: `1px solid rgba(255,255,255,0.15)`,
               borderRadius: 40, padding: "clamp(24px, 4vw, 40px)", display: "flex", flexDirection: "column",
-              color: theme.text, overflowY: "auto", WebkitOverflowScrolling: "touch", // 🚀 Native momentum scrolling on iOS
+              color: theme.text, overflowY: "auto", WebkitOverflowScrolling: "touch",
               boxShadow: "0 40px 100px rgba(0,0,0,0.6), inset 0 1px 1px rgba(255,255,255,0.2)"
             }}
           >
@@ -1185,18 +1195,20 @@ export default function VoiceAssistant({ user, onLogout }) {
         <div style={{
           position: "relative", zIndex: 10, display: "flex", flexDirection: "column",
           alignItems: effectiveSplit ? "flex-start" : "center",
-          justifyContent: "center", width: "100%",
+          justifyContent: "center",
+          width: "100%",
           textAlign: effectiveSplit ? "left" : "center",
           paddingLeft: effectiveSplit ? "clamp(90px, 12vw, 200px)" : "clamp(28px,8vw,130px)",
           paddingRight: "clamp(28px,8vw,130px)",
-          paddingBottom: "18vh", paddingTop: 100, transition: "all 0.8s cubic-bezier(0.16, 1, 0.3, 1)"
+          paddingBottom: "18dvh", paddingTop: 100,
+          transition: "all 0.8s cubic-bezier(0.16, 1, 0.3, 1)"
         }}>
 
           <AnimatePresence mode="wait">
             {showGreeting && !isCameraMode && (
-              <motion.div key="greeting" initial={{ opacity: 0, y: 20, filter: "blur(10px)" }} animate={{ opacity: greetingVisible ? 1 : 0, y: greetingVisible ? 0 : -30, filter: greetingVisible ? "blur(0px)" : "blur(12px)", scale: greetingVisible ? 1 : 0.9 }} exit={{ opacity: 0, y: -30, filter: "blur(12px)", scale: 0.9 }} transition={{ duration: 0.7, ease: [0.16, 1, 0.3, 1] }} style={{ width: "100%" }}>
-                <p style={{ fontSize: "clamp(18px,2.8vw,26px)", color: theme.textMuted, fontWeight: 400, letterSpacing: "-0.01em", marginBottom: "0.2em" }}>{greetingText}, {userName?.split(' ')[0] || "Guest"}</p>
-                <p style={{ fontSize: "clamp(32px,5.8vw,64px)", color: theme.text, fontWeight: 400, letterSpacing: "-0.04em", lineHeight: 1 }}>How can I help you?</p>
+              <motion.div key="greeting" initial={{ opacity: 0, y: 20, filter: "blur(10px)" }} animate={{ opacity: greetingVisible ? 1 : 0, y: greetingVisible ? 0 : -30, filter: greetingVisible ? "blur(0px)" : "blur(12px)", scale: greetingVisible ? 1 : 0.9 }} exit={{ opacity: 0, y: -30, filter: "blur(12px)", scale: 0.9 }} transition={{ duration: 0.7, ease: [0.16, 1, 0.3, 1] }} style={{ width: "100%", display: "flex", flexDirection: "column", alignItems: "center", gap: "6px" }}>
+                <p style={{ margin: 0, fontSize: "clamp(15px, 2vw, 18px)", color: theme.textMuted, fontWeight: 400, letterSpacing: "0.01em" }}>{greetingText}, {userName?.split(' ')[0] || "Guest"}</p>
+                <p style={{ margin: 0, fontSize: "clamp(32px, 4.5vw, 46px)", color: theme.text, fontWeight: 500, letterSpacing: "-0.02em", lineHeight: 1.2 }}>How can I help you?</p>
                 <QuerySlider theme={theme} onSelect={handleRandomQuerySelect} />
               </motion.div>
             )}
@@ -1219,7 +1231,7 @@ export default function VoiceAssistant({ user, onLogout }) {
                       animate={{ opacity: 1, y: 0, filter: "blur(0px)", scale: 1 }}
                       exit={{ opacity: 0, y: -10, filter: "blur(4px)", scale: 0.98, transition: { duration: 0.15 } }}
                       transition={{ duration: 0.5, ease: [0.16, 1, 0.3, 1] }}
-                      style={{ margin: 0, fontSize: "clamp(32px,5.8vw,64px)", color: theme.text, fontWeight: 400, letterSpacing: "-0.04em", lineHeight: 1.1, maxWidth: "min(900px, 85vw)", transformOrigin: effectiveSplit ? "left center" : "center" }}
+                      style={{ margin: 0, fontSize: "clamp(28px, 4.5vw, 48px)", color: theme.text, fontWeight: 400, letterSpacing: "-0.04em", lineHeight: 1.1, maxWidth: "min(900px, 85vw)", transformOrigin: effectiveSplit ? "left center" : "center" }}
                     >
                       {currentPrompt}
                     </motion.p>
@@ -1235,7 +1247,7 @@ export default function VoiceAssistant({ user, onLogout }) {
                       exit={{ opacity: 0, y: -10, filter: "blur(4px)", transition: { duration: 0.15 } }}
                       transition={{ duration: 0.5, ease: [0.16, 1, 0.3, 1] }}
                     >
-                      <p style={{ margin: 0, fontSize: "clamp(18px,2.8vw,26px)", color: theme.textMuted, fontWeight: 400, lineHeight: 1.4, letterSpacing: "-0.01em", maxWidth: "min(720px, 75vw)" }}>
+                      <p style={{ margin: 0, fontSize: "clamp(16px, 2.2vw, 22px)", color: theme.textMuted, fontWeight: 400, lineHeight: 1.4, letterSpacing: "-0.01em", maxWidth: "min(720px, 75vw)" }}>
                         {typing && phase === PHASES.RESPONDING ? <TypingText text={currentResponse} speed={36} onDone={handleTypingDone} /> : currentResponse}
                       </p>
 
@@ -1254,12 +1266,11 @@ export default function VoiceAssistant({ user, onLogout }) {
           </AnimatePresence>
         </div>
 
-        {/* 🚀 Safe Area Insets added to the bottom padding */}
-        <div style={{ position: "absolute", bottom: 0, left: 0, right: 0, zIndex: 20, display: "flex", flexDirection: "column", alignItems: "center", paddingBottom: "calc(env(safe-area-inset-bottom, 0px) + clamp(24px, 5vh, 56px))", gap: 16 }}>
+        <div style={{ position: "absolute", bottom: 0, left: 0, right: 0, zIndex: 20, display: "flex", flexDirection: "column", alignItems: "center", paddingBottom: "calc(env(safe-area-inset-bottom, 12px) + clamp(24px, 5vh, 56px))", gap: 16 }}>
           <AnimatePresence>
             {showInput && !isCameraMode && (
               <motion.div key="textinput" initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 14 }} transition={{ duration: 0.3, ease: [0.16, 1, 0.3, 1] }} style={{ display: "flex", gap: 10, width: "min(520px,86vw)", marginBottom: 8 }}>
-                <input autoFocus value={inputValue} onChange={e => setInputValue(e.target.value)} onKeyDown={e => e.key === "Enter" && handleTextSubmit()} placeholder="Type your question…" style={{ flex: 1, height: 50, borderRadius: 999, border: `1px solid ${theme.inputBorder}`, background: theme.inputBg, backdropFilter: "blur(28px)", WebkitBackdropFilter: "blur(28px)", color: theme.text, fontSize: "max(16px, 1.5vw)", fontWeight: 400, padding: "0 22px", outline: "none", fontFamily: "inherit", letterSpacing: "-0.01em", transition: "border-color 0.28s cubic-bezier(0.16,1,0.3,1), background 0.4s", WebkitAppearance: "none" }} />
+                <input autoFocus value={inputValue} onChange={e => setInputValue(e.target.value)} onKeyDown={e => e.key === "Enter" && handleTextSubmit()} placeholder="Type your question…" style={{ flex: 1, height: 50, borderRadius: 999, border: `1px solid ${theme.inputBorder}`, background: theme.inputBg, backdropFilter: "blur(28px)", WebkitBackdropFilter: "blur(28px)", color: theme.text, fontSize: "16px", fontWeight: 400, padding: "0 22px", outline: "none", fontFamily: "inherit", letterSpacing: "-0.01em", transition: "border-color 0.28s cubic-bezier(0.16,1,0.3,1), background 0.4s", WebkitAppearance: "none" }} />
                 <motion.button onClick={handleTextSubmit} whileTap={{ scale: 0.94 }} whileHover={{ scale: 1.04 }} style={{ height: 50, borderRadius: 999, border: "1px solid rgba(124,58,237,0.4)", background: "rgba(124,58,237,0.32)", backdropFilter: "blur(24px)", WebkitBackdropFilter: "blur(24px)", color: "rgba(255,255,255,0.9)", fontSize: "clamp(13px,1.4vw,15px)", fontWeight: 500, letterSpacing: "0.01em", padding: "0 26px", cursor: "pointer", fontFamily: "inherit", outline: "none" }}>Ask</motion.button>
               </motion.div>
             )}
