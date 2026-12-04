@@ -1,5 +1,12 @@
 import mongoose from 'mongoose';
 import { pipeline } from '@xenova/transformers';
+import { LRUCache } from 'lru-cache';
+
+const embeddingCache = new LRUCache({
+    max: 256,
+    ttl: 15 * 60 * 1000,
+});
+const inFlightEmbeddings = new Map();
 
 // ============================================================================
 // 🧠 1. LOCAL AI EMBEDDING ENGINE
@@ -34,10 +41,34 @@ class EmbeddingPipeline {
     }
 }
 
+export const warmUpEmbeddings = () => EmbeddingPipeline.getInstance().catch(() => null);
+
 export const generateEmbedding = async (text) => {
-    const embedder = await EmbeddingPipeline.getInstance();
-    const output = await embedder(text, { pooling: 'mean', normalize: true });
-    return Array.from(output.data);
+    const key = String(text || '').trim();
+    const cached = key ? embeddingCache.get(key) : undefined;
+    if (cached) return cached;
+
+    if (key && inFlightEmbeddings.has(key)) {
+        return inFlightEmbeddings.get(key);
+    }
+
+    const work = (async () => {
+        const embedder = await EmbeddingPipeline.getInstance();
+        const output = await embedder(key || text, { pooling: 'mean', normalize: true });
+        const vec = Array.from(output.data);
+        if (key) embeddingCache.set(key, vec);
+        return vec;
+    })();
+
+    if (key) {
+        inFlightEmbeddings.set(key, work);
+    }
+
+    try {
+        return await work;
+    } finally {
+        if (key) inFlightEmbeddings.delete(key);
+    }
 };
 
 // ============================================================================
@@ -50,6 +81,7 @@ const messageSchema = new mongoose.Schema({
     text: String,
     timestamp: { type: Date, default: Date.now },
 });
+messageSchema.index({ user: 1, timestamp: -1 });
 export const Message = mongoose.model('Message', messageSchema);
 
 const factSchema = new mongoose.Schema({
@@ -58,6 +90,7 @@ const factSchema = new mongoose.Schema({
     embedding: { type: [Number], required: true },
     timestamp: { type: Date, default: Date.now },
 });
+factSchema.index({ user: 1, timestamp: -1 });
 export const Fact = mongoose.model('Fact', factSchema);
 
 // ============================================================================
@@ -75,6 +108,7 @@ export const saveToMemory = async (userId, role, text) => {
 export const getChatHistory = async (userId) => {
     try {
         const history = await Message.find({ user: userId })
+            .select('role text timestamp')
             .sort({ timestamp: -1 })
             .limit(4)
             .lean();
@@ -88,8 +122,20 @@ export const getChatHistory = async (userId) => {
 // 🧠 4. RAG ENGINE — SEMANTIC FACT STORAGE & RETRIEVAL
 // ============================================================================
 
+let vectorSearchUnsupported = false;
+
+const isAtlasVectorUnavailable = (err) =>
+    /\$vectorSearch|Atlas/i.test(String(err?.message || ''));
+
+const markVectorSearchUnavailable = () => {
+    if (!vectorSearchUnsupported) {
+        vectorSearchUnsupported = true;
+        console.info('ℹ️ [Memory] MongoDB Atlas $vectorSearch unavailable on local instance — using recency & exact-string fallback.');
+    }
+};
+
 export const saveFact = async (userId, extractedFact) => {
-    if (!extractedFact || extractedFact.includes('NONE') || extractedFact.trim().length < 10) {
+    if (typeof extractedFact !== 'string' || /^\s*none\.?\s*$/i.test(extractedFact) || extractedFact.trim().length < 10) {
         return;
     }
 
@@ -99,40 +145,49 @@ export const saveFact = async (userId, extractedFact) => {
         const safeFact = extractedFact.substring(0, 512).trim();
         const embedding = await generateEmbedding(safeFact);
 
-        try {
-            const nearDuplicates = await Fact.aggregate([
-                {
-                    $vectorSearch: {
-                        index: 'vector_index',
-                        path: 'embedding',
-                        queryVector: embedding,
-                        numCandidates: 15,
-                        limit: 1,
-                        filter: {
-                            user: new mongoose.Types.ObjectId(userId.toString()),
+        if (vectorSearchUnsupported) {
+            const exists = await Fact.findOne({ user: userId, fact: safeFact }).select('_id').lean();
+            if (exists) return;
+        } else {
+            try {
+                const nearDuplicates = await Fact.aggregate([
+                    {
+                        $vectorSearch: {
+                            index: 'vector_index',
+                            path: 'embedding',
+                            queryVector: embedding,
+                            numCandidates: 15,
+                            limit: 1,
+                            filter: {
+                                user: new mongoose.Types.ObjectId(userId.toString()),
+                            },
                         },
                     },
-                },
-                {
-                    $project: {
-                        fact: 1,
-                        score: { $meta: 'vectorSearchScore' },
+                    {
+                        $project: {
+                            fact: 1,
+                            score: { $meta: 'vectorSearchScore' },
+                        },
                     },
-                },
-            ]);
+                ]);
 
-            if (nearDuplicates.length > 0 && nearDuplicates[0].score > 0.92) {
-                console.log(
-                    `⚡ [Memory] Semantic duplicate skipped` +
-                    ` (score: ${nearDuplicates[0].score.toFixed(3)}) — ` +
-                    `"${safeFact.substring(0, 60)}..."`
-                );
-                return;
+                if (nearDuplicates.length > 0 && nearDuplicates[0].score > 0.92) {
+                    console.log(
+                        `⚡ [Memory] Semantic duplicate skipped` +
+                        ` (score: ${nearDuplicates[0].score.toFixed(3)}) — ` +
+                        `"${safeFact.substring(0, 60)}..."`
+                    );
+                    return;
+                }
+            } catch (vectorErr) {
+                if (isAtlasVectorUnavailable(vectorErr)) {
+                    markVectorSearchUnavailable();
+                } else {
+                    console.warn('[Memory] Vector dedup unavailable, falling back to exact-string check:', vectorErr.message);
+                }
+                const exists = await Fact.findOne({ user: userId, fact: safeFact }).select('_id').lean();
+                if (exists) return;
             }
-        } catch (vectorErr) {
-            console.warn('[Memory] Vector dedup unavailable, falling back to exact-string check:', vectorErr.message);
-            const exists = await Fact.findOne({ user: userId, fact: safeFact });
-            if (exists) return;
         }
 
         await Fact.create({ user: userId, fact: safeFact, embedding });
@@ -144,6 +199,16 @@ export const saveFact = async (userId, extractedFact) => {
 
 export const getRelevantFacts = async (userId, query) => {
     try {
+        if (!query || typeof query !== 'string' || !query.trim()) return [];
+        if (vectorSearchUnsupported) {
+            const fallbackFacts = await Fact.find({ user: userId })
+                .select('fact')
+                .sort({ timestamp: -1 })
+                .limit(5)
+                .lean();
+            return fallbackFacts.map((f) => f.fact);
+        }
+
         // Safe bounding for search queries to prevent OOM
         const safeQuery = query.substring(0, 512).trim();
         const queryEmbedding = await generateEmbedding(safeQuery);
@@ -180,8 +245,13 @@ export const getRelevantFacts = async (userId, query) => {
 
         return relevantFacts.map((f) => f.fact);
     } catch (err) {
-        console.warn('[Memory] Vector search unavailable, using recency fallback:', err.message);
+        if (isAtlasVectorUnavailable(err)) {
+            markVectorSearchUnavailable();
+        } else {
+            console.warn('[Memory] Vector search unavailable, using recency fallback:', err.message);
+        }
         const fallbackFacts = await Fact.find({ user: userId })
+            .select('fact')
             .sort({ timestamp: -1 })
             .limit(5)
             .lean();

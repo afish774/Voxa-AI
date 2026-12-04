@@ -14,28 +14,66 @@ const API_BASE_URL = import.meta.env.VITE_API_URL || 'https://voxa-ai-zh5o.onren
  * @returns {AbortController} - Returns the controller so React can abort on unmount
  */
 export const streamChatResponse = async (payload, callbacks) => {
-    const { prompt, image, voice, mood, token } = payload;
-    const { onStatus, onText, onAudio, onError } = callbacks;
+    const { prompt, image, voice, mood, token, signal: externalSignal } = payload;
+    const { onStatus, onText, onAudio, onError, onUnauthorized } = callbacks;
 
     // 🛠️ AUDIT FIX: Master AbortController to instantly sever TCP socket if React unmounts
     const abortController = new AbortController();
     const { signal } = abortController;
 
+    const onExternalAbort = () => abortController.abort();
+    if (externalSignal) {
+        if (externalSignal.aborted) abortController.abort();
+        else externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+
     // 🛠️ SURGICAL FIX: [V-12] Client-side SSE timeout
     let streamTimeoutId = null;
+    let errored = false;
     const STREAM_TIMEOUT_MS = 30000;
+
+    const emitError = (msg) => {
+        if (errored) return;
+        errored = true;
+        onError(msg);
+    };
 
     const resetStreamTimeout = (reader) => {
         if (streamTimeoutId) clearTimeout(streamTimeoutId);
         streamTimeoutId = setTimeout(() => {
             console.error('🚨 SSE STREAM TIMEOUT: No events received for 30s. Aborting.');
             abortController.abort(); // Forcefully kill the fetch connection
-            try { reader.cancel(); } catch (e) { /* ignore cancel errors on already-closed streams */ }
-            onError('Request timed out. The server may be overloaded — please try again.');
+            try { reader?.cancel(); } catch { /* ignore cancel errors on already-closed streams */ }
+            emitError('Request timed out. The server may be overloaded — please try again.');
         }, STREAM_TIMEOUT_MS);
     };
 
+    const processLine = (line, reader) => {
+        if (!line.startsWith('data: ')) return;
+        try {
+            const data = JSON.parse(line.substring(6));
+            resetStreamTimeout(reader);
+
+            if (data.type === 'status') onStatus(data.text);
+            else if (data.type === 'text') onText(data.text, data.card);
+            else if (data.type === 'audio') onAudio(data.audio);
+            else if (data.type === 'error') {
+                console.error('🚨 ENGINE STREAM ERROR:', data.text);
+                emitError(data.text);
+            }
+        } catch (e) {
+            console.warn(
+                '⚠️ SSE JSON parse error (malformed frame):',
+                e.message,
+                '| Raw line:',
+                line
+            );
+        }
+    };
+
     try {
+        resetStreamTimeout(null);
+
         const response = await fetch(`${API_BASE_URL}/api/chat`, {
             method: 'POST',
             headers: {
@@ -50,12 +88,18 @@ export const streamChatResponse = async (payload, callbacks) => {
             const errorDetails = await response.text();
             console.error(`🚨 BACKEND CRASH (${response.status}):`, errorDetails);
 
+            if (response.status === 401) {
+                emitError('Your session expired. Please log in again.');
+                onUnauthorized?.();
+                return abortController;
+            }
+
             if (response.status === 429) {
                 try {
                     const parsed = JSON.parse(errorDetails);
-                    onError(parsed.text || "You're sending messages too quickly. Please wait a moment.");
+                    emitError(parsed.text || "You're sending messages too quickly. Please wait a moment.");
                 } catch {
-                    onError("You're sending messages too quickly. Please wait a moment.");
+                    emitError("You're sending messages too quickly. Please wait a moment.");
                 }
                 return abortController;
             }
@@ -78,49 +122,35 @@ export const streamChatResponse = async (payload, callbacks) => {
 
             if (value) {
                 buffer += decoder.decode(value, { stream: true });
-                const events = buffer.split('\n\n');
-                buffer = events.pop();
+                const events = buffer.split(/\r?\n\r?\n/);
+                buffer = events.pop() || '';
 
                 for (const event of events) {
-                    const lines = event.split('\n');
+                    const lines = event.split(/\r?\n/);
                     for (const line of lines) {
-                        if (line.startsWith('data: ')) {
-                            try {
-                                const data = JSON.parse(line.substring(6));
-
-                                resetStreamTimeout(reader);
-
-                                if (data.type === 'status') onStatus(data.text);
-                                else if (data.type === 'text') onText(data.text, data.card);
-                                else if (data.type === 'audio') onAudio(data.audio);
-                                else if (data.type === 'error') {
-                                    console.error('🚨 ENGINE STREAM ERROR:', data.text);
-                                    onError(data.text);
-                                }
-                            } catch (e) {
-                                console.warn(
-                                    '⚠️ SSE JSON parse error (malformed frame):',
-                                    e.message,
-                                    '| Raw line:',
-                                    line
-                                );
-                            }
-                        }
+                        processLine(line, reader);
                     }
                 }
             }
         }
 
-        if (streamTimeoutId) clearTimeout(streamTimeoutId);
-
+        buffer += decoder.decode();
+        if (buffer.trim()) {
+            const remainingLines = buffer.split(/\r?\n/);
+            for (const line of remainingLines) {
+                processLine(line, reader);
+            }
+        }
     } catch (err) {
-        if (streamTimeoutId) clearTimeout(streamTimeoutId);
         if (err.name === 'AbortError') {
             console.log('🛑 Client forcefully aborted the stream.');
         } else {
             console.error('🚨 FETCH FAILED:', err);
-            onError('Network connection dropped. Check the console.');
+            emitError('Network connection dropped. Check the console.');
         }
+    } finally {
+        if (streamTimeoutId) clearTimeout(streamTimeoutId);
+        if (externalSignal) externalSignal.removeEventListener('abort', onExternalAbort);
     }
 
     return abortController;

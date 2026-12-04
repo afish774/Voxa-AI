@@ -1,17 +1,28 @@
 import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Image as ImageIcon, Sparkles, Download, Wand2 } from 'lucide-react';
+import { Sparkles, Download, Wand2, AlertTriangle } from 'lucide-react';
 
 const ImageWidget = ({ data }) => {
-    const { prompt, imageUrl, style, width, height, error } = data || {};
+    const { prompt, imageUrl, style, width, height, seed, error } = data || {};
     const [isLoaded, setIsLoaded] = useState(false);
+    const [loadError, setLoadError] = useState(false);
+    const [prevUrl, setPrevUrl] = useState(imageUrl);
 
-    if (error) {
+    if (prevUrl !== imageUrl) {
+        setPrevUrl(imageUrl);
+        setIsLoaded(false);
+        setLoadError(false);
+    }
+
+    if (error || loadError) {
         return (
             <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }}
-                className="w-full max-w-[420px] rounded-[24px] p-5 mt-4"
+                className="w-full max-w-[420px] rounded-[24px] p-5 mt-4 flex items-center gap-2"
                 style={{ background: '#1C1C1E', border: '1px solid rgba(255,69,58,0.2)' }}>
-                <span className="text-[13px] text-[#FF453A] font-medium">{error}</span>
+                <AlertTriangle className="w-4 h-4 text-[#FF453A] shrink-0" />
+                <span className="text-[13px] text-[#FF453A] font-medium">
+                    {error || 'Failed to load generated image.'}
+                </span>
             </motion.div>
         );
     }
@@ -64,6 +75,7 @@ const ImageWidget = ({ data }) => {
                             src={imageUrl}
                             alt={prompt}
                             onLoad={() => setIsLoaded(true)}
+                            onError={() => { setLoadError(true); setIsLoaded(true); }}
                             className={`w-full h-full object-cover transition-opacity duration-700 ${isLoaded ? 'opacity-100' : 'opacity-0'}`}
                         />
                     )}
@@ -74,10 +86,10 @@ const ImageWidget = ({ data }) => {
                     <p className="text-[13px] text-[#EBEBF5] opacity-80 leading-relaxed font-medium line-clamp-2 flex-1">
                         "{prompt}"
                     </p>
-                    {isLoaded && (
+                    {isLoaded && !loadError && (
                         <a
                             href={imageUrl}
-                            download={`voxa-ai-${Date.now()}.png`}
+                            download={`voxa-ai-${seed || 'generated'}.png`}
                             target="_blank"
                             rel="noopener noreferrer"
                             className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center shrink-0 transition-colors"

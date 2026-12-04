@@ -1,4 +1,5 @@
 import express from 'express';
+import mongoose from 'mongoose';
 import { Fact } from '../services/memory.js';
 import { protect } from '../middleware/authMiddleware.js';
 
@@ -22,8 +23,16 @@ router.get('/', protect, async (req, res) => {
 // 🗑️ DELETE: Remove a specific memory by its MongoDB ID
 router.delete('/:id', protect, async (req, res) => {
     try {
+        if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+            return res.status(400).json({ error: "Invalid memory ID" });
+        }
+
         // We include user: req.user._id to ensure a hacker can't delete someone else's memory
-        await Fact.findOneAndDelete({ _id: req.params.id, user: req.user._id });
+        const deleted = await Fact.findOneAndDelete({ _id: req.params.id, user: req.user._id });
+        if (!deleted) {
+            return res.status(404).json({ error: "Memory not found" });
+        }
+
         res.json({ success: true, message: "Memory erased." });
     } catch (error) {
         console.error("Delete Memory Error:", error);

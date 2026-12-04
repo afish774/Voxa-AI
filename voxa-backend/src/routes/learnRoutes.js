@@ -14,9 +14,9 @@ const MAX_CHUNKS = 50;            // 50 chunks × ~200ms ONNX inference ≈ 10s 
 // Explicitly inject knowledge into Voxa's RAG Vault
 router.post('/', protect, async (req, res) => {
     try {
-        const { documentText } = req.body;
+        const { documentText } = req.body || {};
 
-        if (!documentText || documentText.trim().length === 0) {
+        if (typeof documentText !== 'string' || documentText.trim().length === 0) {
             return res.status(400).json({ error: "No text provided to learn." });
         }
 
@@ -32,7 +32,14 @@ router.post('/', protect, async (req, res) => {
 
         // 1. Simple Chunking Strategy (Split by double newlines or paragraphs)
         // This ensures we don't exceed embedding token limits and keeps search highly accurate
-        const allChunks = documentText.split(/\n\s*\n/).filter(chunk => chunk.trim().length > 20);
+        let allChunks = documentText
+            .split(/\n\s*\n/)
+            .map(chunk => chunk.trim())
+            .filter(chunk => chunk.length > 20);
+
+        if (allChunks.length === 0 && documentText.trim().length >= 5) {
+            allChunks = [documentText.trim()];
+        }
 
         // 🛡️ OMNI-AUDIT FIX: [MEM-LEAK-04] Cap chunk count to prevent CPU starvation
         if (allChunks.length > MAX_CHUNKS) {
@@ -47,7 +54,8 @@ router.post('/', protect, async (req, res) => {
 
         // 2. Embed and Save each chunk
         for (const chunk of chunks) {
-            const cleanChunk = chunk.trim();
+            const cleanChunk = chunk.substring(0, 512).trim();
+            if (!cleanChunk) continue;
 
             // Prevent exact duplicates
             const exists = await Fact.findOne({ user: req.user._id, fact: cleanChunk });

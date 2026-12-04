@@ -1,6 +1,6 @@
-import React from 'react';
+import React, { memo } from 'react';
 
-export default function GlobalStyles() {
+const GlobalStyles = memo(function GlobalStyles() {
     return (
         <style>{`
       html, body { margin: 0; padding: 0; background: #000; overscroll-behavior-y: none; }
@@ -15,4 +15,6 @@ export default function GlobalStyles() {
       @media (max-aspect-ratio: 3/4), (max-width: 600px) { .query-slider-container { margin-top: 12vh; height: 48px; } }
     `}</style>
     );
-}
+});
+
+export default GlobalStyles;

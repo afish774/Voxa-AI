@@ -36,10 +36,11 @@ const FinanceWidget = ({ data }) => {
   // 🎟️ MODE: RECEIPT (Transaction Logged)
   // ==========================================================================
   if (mode === 'receipt') {
-    const { transactionId, type, amount, category, description, date, time } = data;
-    const isIncome = type === 'income';
+    const { transactionId, type, subType, amount, category, description, date, time } = data;
+    const txType = subType || (type && type !== 'finance' ? type : 'expense');
+    const safeAmount = Number(amount) || 0;
+    const isIncome = txType === 'income';
     const themeColor = isIncome ? '#30D158' : '#FF453A';
-    const TypeIcon = isIncome ? ArrowUpCircle : ArrowDownCircle;
 
     return (
       <motion.div
@@ -74,7 +75,7 @@ const FinanceWidget = ({ data }) => {
             <div className="flex items-baseline gap-1">
               <span className="text-[24px] sm:text-[28px] font-semibold text-white/50">$</span>
               <span className="text-[44px] sm:text-[52px] font-bold text-white tracking-tighter leading-none tabular-nums">
-                {amount?.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                {safeAmount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
               </span>
             </div>
           </div>
@@ -108,8 +109,11 @@ const FinanceWidget = ({ data }) => {
   // ==========================================================================
   if (mode === 'summary') {
     const { period, totalIncome, totalExpenses, balance, topCategories, recentTransactions, healthStatus } = data;
-    const safeTopCategories = topCategories || [];
-    const safeRecentTransactions = recentTransactions || [];
+    const safeTopCategories = Array.isArray(topCategories) ? topCategories : [];
+    const safeRecentTransactions = Array.isArray(recentTransactions) ? recentTransactions : [];
+    const safeBalance = Number(balance) || 0;
+    const safeIncome = Number(totalIncome) || 0;
+    const safeExpenses = Number(totalExpenses) || 0;
 
     const isSurplus = healthStatus === 'surplus';
     const isDeficit = healthStatus === 'deficit';
@@ -150,9 +154,9 @@ const FinanceWidget = ({ data }) => {
           <div className="mb-6">
             <p className="text-[12px] text-white/50 font-medium uppercase tracking-wider mb-1">Net Balance</p>
             <div className="flex items-baseline gap-1">
-              <span className="text-[28px] sm:text-[32px] font-semibold" style={{ color: themeColor }}>{balance >= 0 ? '+' : '-'}$</span>
+              <span className="text-[28px] sm:text-[32px] font-semibold" style={{ color: themeColor }}>{safeBalance >= 0 ? '+' : '-'}$</span>
               <span className="text-[40px] sm:text-[46px] font-bold text-white tracking-tighter leading-none tabular-nums">
-                {Math.abs(balance).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                {Math.abs(safeBalance).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
               </span>
             </div>
           </div>
@@ -165,7 +169,7 @@ const FinanceWidget = ({ data }) => {
                 <span className="text-[11px] font-semibold text-[#30D158] uppercase tracking-wider">In</span>
               </div>
               <span className="text-[16px] font-bold text-white tabular-nums tracking-tight">
-                ${totalIncome?.toLocaleString('en-US', { minimumFractionDigits: 2 })}
+                ${safeIncome.toLocaleString('en-US', { minimumFractionDigits: 2 })}
               </span>
             </div>
             <div className="flex-1 p-3 rounded-[18px]" style={{ background: 'rgba(255, 69, 58, 0.1)', border: '1px solid rgba(255, 69, 58, 0.15)' }}>
@@ -174,30 +178,51 @@ const FinanceWidget = ({ data }) => {
                 <span className="text-[11px] font-semibold text-[#FF453A] uppercase tracking-wider">Out</span>
               </div>
               <span className="text-[16px] font-bold text-white tabular-nums tracking-tight">
-                ${totalExpenses?.toLocaleString('en-US', { minimumFractionDigits: 2 })}
+                ${safeExpenses.toLocaleString('en-US', { minimumFractionDigits: 2 })}
               </span>
             </div>
           </div>
+
+          {/* Top Categories */}
+          {safeTopCategories.length > 0 && (
+            <div className="mb-5">
+              <p className="text-[12px] text-white/40 font-semibold uppercase tracking-wider mb-2.5">Top Categories</p>
+              <div className="flex flex-col gap-2">
+                {safeTopCategories.map((cat, i) => (
+                  <div key={i} className="flex items-center justify-between text-[13px] text-white/80">
+                    <div className="flex items-center gap-2">
+                      <div className="w-2 h-2 rounded-full" style={{ background: CATEGORY_COLORS[cat.name] || '#8E8E93' }} />
+                      <span className="font-medium">{cat.name}</span>
+                    </div>
+                    <span className="tabular-nums text-white/60">${(Number(cat.amount) || 0).toLocaleString('en-US', { minimumFractionDigits: 2 })} ({cat.percent ?? 0}%)</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           {/* Recent Transactions */}
           {safeRecentTransactions.length > 0 && (
             <div className="mb-4">
               <p className="text-[12px] text-white/40 font-semibold uppercase tracking-wider mb-2.5">Recent Activity</p>
               <div className="flex flex-col gap-2">
-                {safeRecentTransactions.map((tx, i) => (
-                  <div key={i} className="flex items-center justify-between p-3 rounded-[16px] transition-colors hover:bg-white/5" style={{ background: 'rgba(255,255,255,0.03)' }}>
-                    <div className="flex items-center gap-3 min-w-0">
-                      <div className="w-2.5 h-2.5 rounded-full shrink-0" style={{ background: CATEGORY_COLORS[tx.category] || '#8E8E93' }} />
-                      <div className="flex flex-col min-w-0">
-                        <span className="text-[14px] font-semibold text-white/90 truncate capitalize">{tx.desc}</span>
-                        <span className="text-[11px] text-white/40 font-medium truncate">{tx.category} • {tx.date}</span>
+                {safeRecentTransactions.map((tx, i) => {
+                  const txAmt = Number(tx.amount) || 0;
+                  return (
+                    <div key={i} className="flex items-center justify-between p-3 rounded-[16px] transition-colors hover:bg-white/5" style={{ background: 'rgba(255,255,255,0.03)' }}>
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className="w-2.5 h-2.5 rounded-full shrink-0" style={{ background: CATEGORY_COLORS[tx.category] || '#8E8E93' }} />
+                        <div className="flex flex-col min-w-0">
+                          <span className="text-[14px] font-semibold text-white/90 truncate capitalize">{tx.desc}</span>
+                          <span className="text-[11px] text-white/40 font-medium truncate">{tx.category} • {tx.date}</span>
+                        </div>
                       </div>
+                      <span className="text-[14px] font-semibold tabular-nums shrink-0 ml-3" style={{ color: txAmt >= 0 ? '#30D158' : '#FF453A' }}>
+                        {txAmt >= 0 ? '+$' : '-$'}{Math.abs(txAmt).toLocaleString('en-US', { minimumFractionDigits: 2 })}
+                      </span>
                     </div>
-                    <span className="text-[14px] font-semibold tabular-nums shrink-0 ml-3" style={{ color: tx.amount >= 0 ? '#30D158' : '#FF453A' }}>
-                      {tx.amount > 0 ? '+' : ''}{tx.amount.toLocaleString('en-US', { minimumFractionDigits: 2 })}
-                    </span>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
           )}

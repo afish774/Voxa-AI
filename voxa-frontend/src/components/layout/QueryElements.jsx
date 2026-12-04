@@ -1,12 +1,12 @@
-import React, { useState, useEffect, useRef } from "react";
+import React, { memo, useState, useEffect, useRef } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { SAMPLE_QUERIES } from "../../config/constants";
 
-export function QuerySlider({ theme, onSelect }) {
-    const [idx, setIdx] = useState(Math.floor(Math.random() * SAMPLE_QUERIES.length));
+export const QuerySlider = memo(function QuerySlider({ theme, onSelect }) {
+    const [idx, setIdx] = useState(0);
 
     useEffect(() => {
-        const t = setInterval(() => setIdx(Math.floor(Math.random() * SAMPLE_QUERIES.length)), 4500);
+        const t = setInterval(() => setIdx((prev) => (prev + 1) % SAMPLE_QUERIES.length), 4500);
         return () => clearInterval(t);
     }, []);
 
@@ -19,25 +19,53 @@ export function QuerySlider({ theme, onSelect }) {
             </AnimatePresence>
         </div>
     );
-}
+});
 
-export function TypingText({ text, speed = 38, onDone }) {
+export const TypingText = memo(function TypingText({ text, speed = 38, onDone }) {
     const [shown, setShown] = useState("");
-    const [idx, setIdx] = useState(0);
-    const timeoutsRef = useRef([]);
-
-    useEffect(() => { setShown(""); setIdx(0); }, [text]);
+    const [isDone, setIsDone] = useState(false);
+    const timeoutRef = useRef(null);
+    const onDoneRef = useRef(onDone);
 
     useEffect(() => {
-        if (idx >= text?.length) { onDone?.(); return; }
-        const ms = text[idx] === " " ? speed * 1.3 : speed;
-        const t = setTimeout(() => { setShown(p => p + text[idx]); setIdx(p => p + 1); }, ms);
-        timeoutsRef.current.push(t); return () => clearTimeout(t);
-    }, [idx, text, speed, onDone]);
+        onDoneRef.current = onDone;
+    });
 
-    useEffect(() => { return () => timeoutsRef.current.forEach(clearTimeout); }, []);
+    useEffect(() => {
+        if (timeoutRef.current) clearTimeout(timeoutRef.current);
+
+        if (!text) {
+            onDoneRef.current?.();
+            return;
+        }
+
+        let currentIdx = 0;
+        let cancelled = false;
+
+        const step = () => {
+            if (cancelled) return;
+            if (currentIdx >= text.length) {
+                setIsDone(true);
+                onDoneRef.current?.();
+                return;
+            }
+            const ch = text[currentIdx];
+            currentIdx += 1;
+            setShown(text.slice(0, currentIdx));
+            setIsDone(false);
+            const ms = ch === " " ? speed * 1.3 : speed;
+            timeoutRef.current = setTimeout(step, ms);
+        };
+
+        timeoutRef.current = setTimeout(step, 0);
+
+        return () => {
+            cancelled = true;
+            if (timeoutRef.current) clearTimeout(timeoutRef.current);
+        };
+    }, [text, speed]);
 
     return (
-        <>{shown}{idx < text?.length && <span style={{ display: "inline-block", width: 2, height: "0.85em", background: "rgba(255,255,255,0.75)", marginLeft: 3, verticalAlign: "middle", animation: "blinkCursor 0.85s step-end infinite" }} />}</>
+        <>{shown}{Boolean(text) && !isDone && <span style={{ display: "inline-block", width: 2, height: "0.85em", background: "currentColor", opacity: 0.75, marginLeft: 3, verticalAlign: "middle", animation: "blinkCursor 0.85s step-end infinite" }} />}</>
     );
-}
+});

@@ -12,8 +12,8 @@ import { Music, Disc, Calendar, ExternalLink, AlignLeft, ChevronDown, Clock, Mic
 
 const MusicWidget = ({ data }) => {
     const {
-        queryType = 'song_info', title, artist, album, releaseYear, duration,
-        lyricsPreview, topAlbums, spotifySearchUrl, type, genres, error,
+        queryType = 'song_info', name, title, artist, album, releaseYear, duration,
+        lyricsPreview, topAlbums, spotifySearchUrl, youtubeSearchUrl, type, subType, genres, error,
     } = data || {};
 
     const [isExpanded, setIsExpanded] = useState(false);
@@ -30,8 +30,9 @@ const MusicWidget = ({ data }) => {
     }
 
     const isArtistMode = queryType === 'artist_info';
-    const displayTitle = title || (isArtistMode ? artist : 'Unknown Track');
-    const displaySubtitle = isArtistMode ? (genres?.[0] || type || 'Artist') : (artist || 'Unknown Artist');
+    const artistType = subType || (type && type !== 'music' ? type : undefined);
+    const displayTitle = title || name || artist || (isArtistMode ? 'Unknown Artist' : 'Unknown Track');
+    const displaySubtitle = isArtistMode ? (genres?.[0] || artistType || 'Artist') : (artist || 'Unknown Artist');
 
     const safeAlbums = topAlbums || [];
 
@@ -157,7 +158,7 @@ const MusicWidget = ({ data }) => {
                     </div>
                 )}
 
-                {/* ── Primary Action Button ── */}
+                {/* ── Primary Action Buttons ── */}
                 {spotifySearchUrl && (
                     <a href={spotifySearchUrl} target="_blank" rel="noopener noreferrer"
                         className="flex items-center justify-center gap-2 w-full py-3.5 rounded-full text-[15px] font-semibold text-white transition-all hover:opacity-90 active:scale-[0.98]"
@@ -166,6 +167,16 @@ const MusicWidget = ({ data }) => {
                             boxShadow: '0 8px 16px -4px rgba(29, 185, 84, 0.3)'
                         }}>
                         Play on Spotify <ExternalLink className="w-4 h-4" />
+                    </a>
+                )}
+                {youtubeSearchUrl && (
+                    <a href={youtubeSearchUrl} target="_blank" rel="noopener noreferrer"
+                        className="flex items-center justify-center gap-2 w-full py-3.5 mt-2.5 rounded-full text-[15px] font-semibold text-white transition-all hover:opacity-90 active:scale-[0.98]"
+                        style={{
+                            background: '#FF453A',
+                            boxShadow: '0 8px 16px -4px rgba(255, 69, 58, 0.3)'
+                        }}>
+                        Watch on YouTube <ExternalLink className="w-4 h-4" />
                     </a>
                 )}
             </div>

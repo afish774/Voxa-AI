@@ -85,7 +85,7 @@ const FitnessWidget = ({ data }) => {
               </div>
             </div>
             <div className="p-4 rounded-[20px] flex flex-col items-center justify-center text-center" style={{ background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.05)' }}>
-              <Flame className="w-5 h-5" style={{ color: themeColor, opacity: 0.8 }} mb-2 />
+              <Flame className="w-5 h-5 mb-2" style={{ color: themeColor, opacity: 0.8 }} />
               <div className="flex items-baseline gap-1">
                 <span className="text-[28px] font-bold tabular-nums tracking-tight leading-none" style={{ color: themeColor }}>{caloriesBurned || 0}</span>
                 <span className="text-[13px] font-semibold text-white/50">kcal</span>
@@ -196,7 +196,7 @@ const FitnessWidget = ({ data }) => {
             <div className="flex-1 p-4 rounded-[20px]" style={{ background: 'rgba(10, 132, 255, 0.1)', border: '1px solid rgba(10, 132, 255, 0.15)' }}>
               <Dumbbell className="w-4 h-4 text-[#0A84FF] mb-2" />
               <p className="text-[11px] font-semibold text-[#0A84FF] uppercase tracking-wider mb-0.5">Workouts</p>
-              <p className="text-[24px] font-bold text-white tabular-nums tracking-tight leading-none">{totalWorkouts}</p>
+              <p className="text-[24px] font-bold text-white tabular-nums tracking-tight leading-none">{totalWorkouts} <span className="text-[12px] font-medium text-white/50">({totalMinutes || 0}m)</span></p>
             </div>
             <div className="flex-1 p-4 rounded-[20px]" style={{ background: 'rgba(48, 209, 88, 0.1)', border: '1px solid rgba(48, 209, 88, 0.15)' }}>
               <Flame className="w-4 h-4 text-[#30D158] mb-2" />

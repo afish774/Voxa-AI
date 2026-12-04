@@ -15,10 +15,11 @@ dotenv.config();
 // ============================================================================
 
 const apiCache = new LRUCache({
-  max: 150,
+  max: 300,
   ttl: 5 * 60 * 1000,
   allowStale: false,
 });
+const inFlightRequests = new Map();
 
 const SECRET_PARAM_NAMES = new Set([
   'access_key', 'apikey', 'api_key', 'token', 'key', 'appid',
@@ -51,37 +52,60 @@ const fetchWithCacheAndRetry = async (
     console.log(`⚡ [Cache Hit] 0ms latency for: ${url.split('?')[0]}`);
     return cached;
   }
-  for (let i = 0; i <= retries; i++) {
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
-    try {
-      const response = await fetch(url, {
-        ...options,
-        headers: { Accept: 'application/json', 'User-Agent': 'VoxaServer/1.0', ...options.headers },
-        signal: controller.signal,
-      });
-      clearTimeout(timeoutId);
-      if (response.status === 429) throw new Error('RATE_LIMIT');
-      if (response.status === 451) throw new Error('GEO_BLOCKED_451');
-      if (!response.ok) {
-        const safeUrl = url.split('?')[0];
-        throw new Error(`HTTP Error: ${response.status} at ${safeUrl}`);
-      }
-      const data = await response.json();
-      apiCache.set(cacheKey, data, { ttl: ttlMs });
-      return data;
-    } catch (error) {
-      clearTimeout(timeoutId);
-      if (i === retries) {
-        const safeUrl = url.split('?')[0];
-        console.error(`[API Error] Failed fetching ${safeUrl}:`, error.message);
-        throw error;
-      }
-      const backoffTime = 500 * Math.pow(2, i);
-      console.warn(`[Retry ${i + 1}] Waiting ${backoffTime}ms...`);
-      await new Promise((res) => setTimeout(res, backoffTime));
-    }
+
+  const canCoalesce = !options.method || options.method.toUpperCase() === 'GET';
+  if (canCoalesce && inFlightRequests.has(cacheKey)) {
+    return inFlightRequests.get(cacheKey);
   }
+
+  const executeFetch = (async () => {
+    for (let i = 0; i <= retries; i++) {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+      try {
+        const response = await fetch(url, {
+          ...options,
+          headers: { Accept: 'application/json', 'User-Agent': 'VoxaServer/1.0', ...options.headers },
+          signal: controller.signal,
+        });
+        clearTimeout(timeoutId);
+        if (response.status === 429) throw new Error('RATE_LIMIT');
+        if (response.status === 451) {
+          const geoErr = new Error('GEO_BLOCKED_451');
+          geoErr.nonRetryable = true;
+          throw geoErr;
+        }
+        if (!response.ok) {
+          const safeUrl = url.split('?')[0];
+          const httpErr = new Error(`HTTP Error: ${response.status} at ${safeUrl}`);
+          if (response.status >= 400 && response.status < 500 && response.status !== 408) {
+            httpErr.nonRetryable = true;
+          }
+          throw httpErr;
+        }
+        const data = await response.json();
+        apiCache.set(cacheKey, data, { ttl: ttlMs });
+        return data;
+      } catch (error) {
+        clearTimeout(timeoutId);
+        if (error.nonRetryable || i === retries) {
+          const safeUrl = url.split('?')[0];
+          console.error(`[API Error] Failed fetching ${safeUrl}:`, error.message);
+          throw error;
+        }
+        const backoffTime = 500 * Math.pow(2, i);
+        console.warn(`[Retry ${i + 1}] Waiting ${backoffTime}ms...`);
+        await new Promise((res) => setTimeout(res, backoffTime));
+      }
+    }
+  })().finally(() => {
+    if (canCoalesce) inFlightRequests.delete(cacheKey);
+  });
+
+  if (canCoalesce) {
+    inFlightRequests.set(cacheKey, executeFetch);
+  }
+  return executeFetch;
 };
 
 const _voiceSlangMap = {
@@ -134,22 +158,70 @@ export const getCryptoPriceTool = tool(
   async ({ coinId }) => {
     try {
       const normalizedCoin = coinId.toLowerCase().trim();
-      const symbols = {
-        bitcoin: 'btc-bitcoin', btc: 'btc-bitcoin', ethereum: 'eth-ethereum', eth: 'eth-ethereum',
-        solana: 'sol-solana', sol: 'sol-solana', dogecoin: 'doge-dogecoin', doge: 'doge-dogecoin',
-        cardano: 'ada-cardano', ada: 'ada-cardano', xrp: 'xrp-xrp', ripple: 'xrp-xrp',
-        'binance coin': 'bnb-binance-coin', bnb: 'bnb-binance-coin',
+      const coinMap = {
+        bitcoin: { id: 'btc-bitcoin', name: 'Bitcoin', symbol: 'BTC' },
+        btc: { id: 'btc-bitcoin', name: 'Bitcoin', symbol: 'BTC' },
+        ethereum: { id: 'eth-ethereum', name: 'Ethereum', symbol: 'ETH' },
+        eth: { id: 'eth-ethereum', name: 'Ethereum', symbol: 'ETH' },
+        solana: { id: 'sol-solana', name: 'Solana', symbol: 'SOL' },
+        sol: { id: 'sol-solana', name: 'Solana', symbol: 'SOL' },
+        dogecoin: { id: 'doge-dogecoin', name: 'Dogecoin', symbol: 'DOGE' },
+        doge: { id: 'doge-dogecoin', name: 'Dogecoin', symbol: 'DOGE' },
+        cardano: { id: 'ada-cardano', name: 'Cardano', symbol: 'ADA' },
+        ada: { id: 'ada-cardano', name: 'Cardano', symbol: 'ADA' },
+        xrp: { id: 'xrp-xrp', name: 'XRP', symbol: 'XRP' },
+        ripple: { id: 'xrp-xrp', name: 'XRP', symbol: 'XRP' },
+        'binance coin': { id: 'bnb-binance-coin', name: 'BNB', symbol: 'BNB' },
+        bnb: { id: 'bnb-binance-coin', name: 'BNB', symbol: 'BNB' },
+        polygon: { id: 'matic-polygon', name: 'Polygon', symbol: 'MATIC' },
+        matic: { id: 'matic-polygon', name: 'Polygon', symbol: 'MATIC' },
+        litecoin: { id: 'ltc-litecoin', name: 'Litecoin', symbol: 'LTC' },
+        ltc: { id: 'ltc-litecoin', name: 'Litecoin', symbol: 'LTC' },
+        avalanche: { id: 'avax-avalanche', name: 'Avalanche', symbol: 'AVAX' },
+        avax: { id: 'avax-avalanche', name: 'Avalanche', symbol: 'AVAX' },
+        polkadot: { id: 'dot-polkadot', name: 'Polkadot', symbol: 'DOT' },
+        dot: { id: 'dot-polkadot', name: 'Polkadot', symbol: 'DOT' },
+        chainlink: { id: 'link-chainlink', name: 'Chainlink', symbol: 'LINK' },
+        link: { id: 'link-chainlink', name: 'Chainlink', symbol: 'LINK' },
+        'shiba inu': { id: 'shib-shiba-inu', name: 'Shiba Inu', symbol: 'SHIB' },
+        shib: { id: 'shib-shiba-inu', name: 'Shiba Inu', symbol: 'SHIB' },
+        toncoin: { id: 'ton-toncoin', name: 'Toncoin', symbol: 'TON' },
+        ton: { id: 'ton-toncoin', name: 'Toncoin', symbol: 'TON' },
+        tron: { id: 'trx-tron', name: 'TRON', symbol: 'TRX' },
+        trx: { id: 'trx-tron', name: 'TRON', symbol: 'TRX' },
       };
-      const paprikaCoin = symbols[normalizedCoin] || 'btc-bitcoin';
-      const displayName = Object.keys(symbols).find((key) => symbols[key] === paprikaCoin) || normalizedCoin;
-      const url = `https://api.coinpaprika.com/v1/tickers/${paprikaCoin}`;
+
+      let resolved = coinMap[normalizedCoin];
+      if (!resolved) {
+        const searchRes = await fetchWithCacheAndRetry(
+          `https://api.coinpaprika.com/v1/search?q=${encodeURIComponent(normalizedCoin)}&c=currencies&limit=1`,
+          {},
+          3600000
+        );
+        const topCurrency = searchRes?.currencies?.[0];
+        if (topCurrency?.id) {
+          resolved = {
+            id: topCurrency.id,
+            name: topCurrency.name || coinId,
+            symbol: (topCurrency.symbol || '').toUpperCase(),
+          };
+        }
+      }
+
+      if (!resolved) {
+        return `Data not found. CRITICAL DIRECTIVE: YOU MUST APPEND THIS EXACT STRING TO YOUR RESPONSE: ||CARD:CRYPTO:${coinId}:Not Found:0.00||`;
+      }
+
+      const url = `https://api.coinpaprika.com/v1/tickers/${encodeURIComponent(resolved.id)}`;
       const data = await fetchWithCacheAndRetry(url, {}, 60000);
       if (data?.quotes?.USD) {
         const price = parseFloat(data.quotes.USD.price).toFixed(2);
         const change = parseFloat(data.quotes.USD.percent_change_24h).toFixed(2);
-        return `Price fetched. CRITICAL DIRECTIVE: YOU MUST APPEND THIS EXACT STRING TO YOUR RESPONSE: ||CARD:CRYPTO:${displayName}:${price}:${change}||`;
+        const tickerSymbol = (data.symbol || resolved.symbol || '').toUpperCase();
+        const displayName = data.name || resolved.name;
+        return `Price fetched. CRITICAL DIRECTIVE: YOU MUST APPEND THIS EXACT STRING TO YOUR RESPONSE: ||CARD:CRYPTO:${displayName}:${tickerSymbol}:${price}:${change}||`;
       }
-      return `Data not found. CRITICAL DIRECTIVE: YOU MUST APPEND THIS EXACT STRING TO YOUR RESPONSE: ||CARD:CRYPTO:${displayName}:Not Found:0.00||`;
+      return `Data not found. CRITICAL DIRECTIVE: YOU MUST APPEND THIS EXACT STRING TO YOUR RESPONSE: ||CARD:CRYPTO:${resolved.name}:${resolved.symbol}:Not Found:0.00||`;
     } catch (error) {
       console.error('[Crypto API Error]:', error.message);
       return `System error. CRITICAL DIRECTIVE: YOU MUST APPEND THIS EXACT STRING TO YOUR RESPONSE: ||CARD:CRYPTO:${coinId}:System Offline:0.00||`;
@@ -171,10 +243,15 @@ export const createSendEmailTool = (userId) =>
     async ({ to, subject, body }) => {
       try {
         if (!userId) return 'SYSTEM_ERROR: User ID missing.';
-        const user = await User.findById(userId);
+        const user = await User.findById(userId).select('gmailAccessToken gmailRefreshToken').lean();
         if (!user) return 'SYSTEM_ERROR: User not found.';
         if (!user.gmailAccessToken || !user.gmailRefreshToken) {
           return `Action failed. YOU MUST APPEND THIS EXACT STRING TO YOUR RESPONSE: ||CARD:RECEIPT:Email Failed:Please link your Google Account.||`;
+        }
+        const cleanTo = String(to || '').replace(/[\r\n]/g, '').trim();
+        const cleanSubject = String(subject || '').replace(/[\r\n]/g, ' ').trim();
+        if (!/^\S+@\S+\.\S+$/.test(cleanTo)) {
+          return `Action failed. YOU MUST APPEND THIS EXACT STRING TO YOUR RESPONSE: ||CARD:RECEIPT:Email Failed:Invalid recipient email address.||`;
         }
         const oAuth2Client = new google.auth.OAuth2(
           process.env.GOOGLE_CLIENT_ID,
@@ -183,11 +260,11 @@ export const createSendEmailTool = (userId) =>
         );
         oAuth2Client.setCredentials({ access_token: user.gmailAccessToken, refresh_token: user.gmailRefreshToken });
         const gmail = google.gmail({ version: 'v1', auth: oAuth2Client });
-        const utf8Subject = `=?utf-8?B?${Buffer.from(subject).toString('base64')}?=`;
-        const messageParts = [`To: ${to}`, `Subject: ${utf8Subject}`, `Content-Type: text/plain; charset=utf-8`, `MIME-Version: 1.0`, ``, body];
+        const utf8Subject = `=?utf-8?B?${Buffer.from(cleanSubject).toString('base64')}?=`;
+        const messageParts = [`To: ${cleanTo}`, `Subject: ${utf8Subject}`, `Content-Type: text/plain; charset=utf-8`, `MIME-Version: 1.0`, ``, body];
         const encodedMessage = Buffer.from(messageParts.join('\n')).toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
         await gmail.users.messages.send({ userId: 'me', requestBody: { raw: encodedMessage } });
-        return `Email sent. YOU MUST APPEND THIS EXACT STRING TO YOUR RESPONSE: ||CARD:RECEIPT:Email Sent:${to}||`;
+        return `Email sent. YOU MUST APPEND THIS EXACT STRING TO YOUR RESPONSE: ||CARD:RECEIPT:Email Sent:${cleanTo}||`;
       } catch (error) {
         console.error('[Email Error]:', error.message);
         return `Email failed. YOU MUST APPEND THIS EXACT STRING TO YOUR RESPONSE: ||CARD:RECEIPT:Email Failed:Token Expired or Network Error||`;
@@ -255,14 +332,14 @@ export const getWeatherTool = tool(
 export const getSportsDataTool = tool(
   async ({ sport, query, temporal_intent, tournament, team_mentions, specific_date }) => {
     try {
-      const toIST = (date) => new Date(new Date(date).toLocaleString('en-US', { timeZone: 'Asia/Kolkata' }));
-      const getISTDateString = (date) => new Date(date).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
-      const nowIST = toIST(new Date());
-      const todayStr = getISTDateString(new Date());
-      const yesterdayDate = new Date(nowIST); yesterdayDate.setDate(yesterdayDate.getDate() - 1);
-      const yesterdayStr = getISTDateString(yesterdayDate);
-      const tomorrowDate = new Date(nowIST); tomorrowDate.setDate(tomorrowDate.getDate() + 1);
-      const tomorrowStr = getISTDateString(tomorrowDate);
+      const getISTDateString = (date) => {
+        const d = new Date(date);
+        return isNaN(d.getTime()) ? '' : d.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+      };
+      const nowMs = Date.now();
+      const todayStr = getISTDateString(nowMs);
+      const yesterdayStr = getISTDateString(nowMs - 86400000);
+      const tomorrowStr = getISTDateString(nowMs + 86400000);
       let specificDateStr = null;
       if (specific_date && /^\d{4}-\d{2}-\d{2}$/.test(specific_date.trim())) {
         specificDateStr = getISTDateString(new Date(specific_date.trim() + 'T00:00:00+05:30'));
@@ -279,7 +356,7 @@ export const getSportsDataTool = tool(
         if (!apiKey) throw new Error('FOOTBALL_DATA_TOKEN missing');
         const headers = { 'X-Auth-Token': apiKey };
         const POPULAR_TEAMS = { arsenal: 57, 'aston villa': 58, chelsea: 61, everton: 62, liverpool: 64, 'manchester city': 65, 'manchester united': 66, newcastle: 67, tottenham: 73, 'real madrid': 86, barcelona: 81, 'atletico madrid': 78, 'bayern munich': 5, 'borussia dortmund': 4, 'bayer leverkusen': 3, psg: 524, juventus: 109, 'ac milan': 98, inter: 108, napoli: 113, roma: 100 };
-        const teamId = POPULAR_TEAMS[t1];
+        const teamId = POPULAR_TEAMS[t1] || Object.entries(POPULAR_TEAMS).find(([k]) => t1.includes(k) || k.includes(t1))?.[1];
         if (!teamId) throw new Error('TEAM_NOT_IN_LOCAL_DB');
         const fixData = await fetchWithCacheAndRetry(`https://api.football-data.org/v4/teams/${teamId}/matches`, { headers }, 30000);
         const allMatches = fixData.matches || [];
@@ -330,6 +407,7 @@ export const getSportsDataTool = tool(
           let score = 0;
           const mnl = (match.name || '').toLowerCase(), msl = (match.series || '').toLowerCase();
           const mdo = new Date(match.dateTimeGMT || match.date);
+          const mdoMs = isNaN(mdo.getTime()) ? 0 : mdo.getTime();
           const mds = getISTDateString(mdo);
           const isLive = match.matchStarted === true && match.matchEnded === false;
           const isFin = match.matchEnded === true;
@@ -341,10 +419,10 @@ export const getSportsDataTool = tool(
           switch (temporal_intent) {
             case 'live': if (isLive) score += 200; break;
             case 'past': if (isFin) { if (mds === yesterdayStr) score += 200; else if (mds === todayStr) score += 150; else score += 50; } break;
-            case 'future': if (isFut) { if (mds === tomorrowStr) score += 200; else if (mds === todayStr) score += 150; else if (mdo > nowIST) score += 50; } break;
+            case 'future': if (isFut) { if (mds === tomorrowStr) score += 200; else if (mds === todayStr) score += 150; else if (mdoMs > nowMs) score += 50; } break;
             case 'any': default: if (isLive) score += 100; else if (mds === todayStr) score += 75; break;
           }
-          return { match, score, mdo };
+          return { match, score, mdo: mdoMs };
         }).sort((a, b) => b.score !== a.score ? b.score - a.score : temporal_intent === 'future' ? a.mdo - b.mdo : b.mdo - a.mdo);
         if (!scoredMatches.length || scoredMatches[0].score === 0) {
           const dh = specificDateStr ? ` for ${specificDateStr}` : '';
@@ -542,14 +620,23 @@ export const getCurrencyTool = tool(
     try {
       const from = fromCurrency.toUpperCase().trim();
       const to = toCurrency.toUpperCase().trim();
-      const amt = parseFloat(amount) || 1;
+      const parsedAmount = amount === undefined || amount === null ? 1 : Number(amount);
+      if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
+        throw new Error('Valid positive amount required.');
+      }
+      const amt = parsedAmount;
+      const flags = { USD: '🇺🇸', EUR: '🇪🇺', GBP: '🇬🇧', INR: '🇮🇳', JPY: '🇯🇵', CNY: '🇨🇳', AUD: '🇦🇺', CAD: '🇨🇦', CHF: '🇨🇭', SGD: '🇸🇬', AED: '🇦🇪', SAR: '🇸🇦', MYR: '🇲🇾', THB: '🇹🇭', BDT: '🇧🇩', PKR: '🇵🇰' };
 
-      const data = await fetchWithCacheAndRetry(`https://api.frankfurter.app/latest?amount=${amt}&from=${from}&to=${to}`, {}, 3600000);
+      if (from === to) {
+        const cardPayload = JSON.stringify({ from, to, inputAmount: amt, convertedAmount: parseFloat(amt.toFixed(4)), rate: 1, fromFlag: flags[from] || '💱', toFlag: flags[to] || '💱', timestamp: new Date().toISOString().split('T')[0], source: 'Direct Parity' });
+        return `Currency converted. CRITICAL DIRECTIVE: YOU MUST APPEND THIS EXACT STRING TO YOUR RESPONSE: ||CARD:CURRENCY:${cardPayload}||`;
+      }
+
+      const data = await fetchWithCacheAndRetry(`https://api.frankfurter.app/latest?amount=${encodeURIComponent(amt)}&from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`, {}, 3600000);
       if (!data?.rates?.[to]) throw new Error(`Could not convert ${from} to ${to}`);
 
       const converted = parseFloat(data.rates[to]);
       const rate = parseFloat((converted / amt).toFixed(6));
-      const flags = { USD: '🇺🇸', EUR: '🇪🇺', GBP: '🇬🇧', INR: '🇮🇳', JPY: '🇯🇵', CNY: '🇨🇳', AUD: '🇦🇺', CAD: '🇨🇦', CHF: '🇨🇭', SGD: '🇸🇬', AED: '🇦🇪', SAR: '🇸🇦', MYR: '🇲🇾', THB: '🇹🇭', BDT: '🇧🇩', PKR: '🇵🇰' };
 
       const cardPayload = JSON.stringify({ from, to, inputAmount: amt, convertedAmount: parseFloat(converted.toFixed(4)), rate, fromFlag: flags[from] || '💱', toFlag: flags[to] || '💱', timestamp: data.date, source: 'European Central Bank' });
       return `Currency converted. CRITICAL DIRECTIVE: YOU MUST APPEND THIS EXACT STRING TO YOUR RESPONSE: ||CARD:CURRENCY:${cardPayload}||`;
@@ -632,11 +719,14 @@ export const getStockTool = tool(
 
       if (!resolvedSymbol) return `I couldn't find a stock symbol for "${companyName || symbol}". Please try a ticker like "AAPL" or "RELIANCE.NS".`;
 
-      const data = await fetchWithCacheAndRetry(`https://query1.finance.yahoo.com/v8/finance/chart/${resolvedSymbol}?interval=1d&range=1d&includePrePost=false`, { headers: { Accept: 'application/json' } }, 30000);
+      const data = await fetchWithCacheAndRetry(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(resolvedSymbol)}?interval=1d&range=1d&includePrePost=false`, { headers: { Accept: 'application/json' } }, 30000);
       const meta = data?.chart?.result?.[0]?.meta;
       if (!meta) throw new Error(`No data returned for ${resolvedSymbol}`);
 
       const price = meta.regularMarketPrice, prevClose = meta.previousClose || meta.chartPreviousClose;
+      if (typeof price !== 'number' || Number.isNaN(price)) {
+        throw new Error(`Invalid market price for ${resolvedSymbol}`);
+      }
       const change = prevClose ? parseFloat((price - prevClose).toFixed(2)) : 0;
       const changePct = prevClose ? parseFloat(((change / prevClose) * 100).toFixed(2)) : 0;
 
@@ -795,18 +885,22 @@ export const getTimezoneTool = tool(
       const now = new Date();
 
       const getTimeInCity = (cityName) => {
-        const key = cityName.toLowerCase().trim();
-        const tz = cityToTZ[key] || (key.includes('/') ? key : null);
-        if (!tz) return null;
-        const timeStr = now.toLocaleTimeString('en-US', { timeZone: tz, hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
-        const dateStr = now.toLocaleDateString('en-US', { timeZone: tz, weekday: 'short', month: 'short', day: 'numeric' });
-        const hour = parseInt(now.toLocaleTimeString('en-US', { timeZone: tz, hour: '2-digit', hour12: false }));
-        const status = hour < 6 || hour >= 23 ? 'sleeping' : hour >= 9 && hour < 18 ? 'business' : 'awake';
-        const istMs = new Date(now.toLocaleString('en-US', { timeZone: 'Asia/Kolkata' })).getTime();
-        const tgtMs = new Date(now.toLocaleString('en-US', { timeZone: tz })).getTime();
-        const diffH = (tgtMs - istMs) / 3600000;
-        const offsetFromIST = diffH >= 0 ? `+${diffH.toFixed(1)}h from IST` : `${diffH.toFixed(1)}h from IST`;
-        return { city: cityName.charAt(0).toUpperCase() + cityName.slice(1), time: timeStr, date: dateStr, timezone: tz, status, offsetFromIST };
+        try {
+          const key = cityName.toLowerCase().trim();
+          const tz = cityToTZ[key] || (key.includes('/') ? key : null);
+          if (!tz) return null;
+          const timeStr = now.toLocaleTimeString('en-US', { timeZone: tz, hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' });
+          const dateStr = now.toLocaleDateString('en-US', { timeZone: tz, weekday: 'short', month: 'short', day: 'numeric' });
+          const hour = parseInt(now.toLocaleTimeString('en-US', { timeZone: tz, hour: '2-digit', hourCycle: 'h23' }), 10) % 24;
+          const status = hour < 6 || hour >= 23 ? 'sleeping' : hour >= 9 && hour < 18 ? 'business' : 'awake';
+          const istMs = new Date(now.toLocaleString('en-US', { timeZone: 'Asia/Kolkata' })).getTime();
+          const tgtMs = new Date(now.toLocaleString('en-US', { timeZone: tz })).getTime();
+          const diffH = (tgtMs - istMs) / 3600000;
+          const offsetFromIST = diffH >= 0 ? `+${diffH.toFixed(1)}h from IST` : `${diffH.toFixed(1)}h from IST`;
+          return { city: cityName.charAt(0).toUpperCase() + cityName.slice(1), time: timeStr, date: dateStr, timezone: tz, status, offsetFromIST };
+        } catch {
+          return null;
+        }
       };
 
       const results = cities.map(getTimeInCity).filter(Boolean);
@@ -848,16 +942,21 @@ export const createFitnessTool = (userId) =>
           const logs = await WorkoutLog.find({ user: userId }).sort({ date: -1 }).lean();
 
           let streak = 0;
-          const today = new Date(); today.setHours(0, 0, 0, 0);
-          const seen = new Set();
+          const toISTDateKey = (dt) => new Date(dt).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+          const uniqueDays = [...new Set(logs.map((w) => toISTDateKey(w.date)))];
+          const nowMs = Date.now();
+          const todayKey = toISTDateKey(nowMs);
+          const yesterdayKey = toISTDateKey(nowMs - 86400000);
+          let expectedOffset = uniqueDays[0] === todayKey ? 0 : uniqueDays[0] === yesterdayKey ? 1 : -1;
 
-          for (const w of logs) {
-            const d = new Date(w.date); d.setHours(0, 0, 0, 0);
-            const k = d.toDateString();
-            if (!seen.has(k)) {
-              seen.add(k);
-              const exp = new Date(today); exp.setDate(today.getDate() - streak);
-              if (d.toDateString() === exp.toDateString()) streak++; else break;
+          if (expectedOffset >= 0) {
+            for (const dayKey of uniqueDays) {
+              if (dayKey === toISTDateKey(nowMs - expectedOffset * 86400000)) {
+                streak++;
+                expectedOffset++;
+              } else {
+                break;
+              }
             }
           }
 
@@ -1075,12 +1174,10 @@ const wmoCodeToCondition = (code) => {
 
 export const getWeatherForecastTool = tool(
   async (args) => {
+    const location = args?.location;
     try {
-      // 1. Extract and sanitize the location
-      const location = args.location;
-
-      // 2. STRCIT VALIDATION: Catch empty or undefined locations BEFORE hitting the API
-      if (!location || location.trim() === '') {
+      // 2. STRICT VALIDATION: Catch empty or undefined locations BEFORE hitting the API
+      if (!location || typeof location !== 'string' || location.trim() === '') {
         throw new Error("A valid city name is required to fetch the forecast.");
       }
 
@@ -1115,8 +1212,8 @@ export const getWeatherForecastTool = tool(
           low: Math.round(daily.temperature_2m_min[idx] ?? 0),
           condition: wmoCodeToCondition(daily.weathercode[idx] ?? 0),
           rain: daily.precipitation_probability_max[idx] ?? 0,
-          uv: daily.uv_index_max[idx] !== undefined ? parseFloat(daily.uv_index_max[idx].toFixed(1)) : null,
-          windMax: daily.windspeed_10m_max[idx] !== undefined ? `${Math.round(daily.windspeed_10m_max[idx])} km/h` : '--',
+          uv: daily.uv_index_max[idx] != null ? parseFloat(daily.uv_index_max[idx].toFixed(1)) : null,
+          windMax: daily.windspeed_10m_max[idx] != null ? `${Math.round(daily.windspeed_10m_max[idx])} km/h` : '--',
         };
       });
 
@@ -1190,9 +1287,12 @@ export const calculateTool = tool(
       const raw2 = args.num2 ?? args.rate ?? args.height ?? args.discount ?? args.tip ?? args.base;
       const raw3 = args.num3 ?? args.time ?? args.years ?? args.duration;
 
-      const val1 = raw1 !== undefined && raw1 !== null ? parseFloat(raw1) : undefined;
-      const val2 = raw2 !== undefined && raw2 !== null ? parseFloat(raw2) : undefined;
-      const val3 = raw3 !== undefined && raw3 !== null ? parseFloat(raw3) : undefined;
+      const p1 = raw1 !== undefined && raw1 !== null ? parseFloat(raw1) : undefined;
+      const p2 = raw2 !== undefined && raw2 !== null ? parseFloat(raw2) : undefined;
+      const p3 = raw3 !== undefined && raw3 !== null ? parseFloat(raw3) : undefined;
+      const val1 = Number.isFinite(p1) ? p1 : undefined;
+      const val2 = Number.isFinite(p2) ? p2 : undefined;
+      const val3 = Number.isFinite(p3) ? p3 : undefined;
 
       let result = null, formula = '', steps = [], extras = {}, displayType = calculationType;
 
@@ -1230,7 +1330,7 @@ export const calculateTool = tool(
           if (!unitFrom || !unitTo || val1 === undefined) throw new Error('Units and value required.');
           const tempKeys = ['c', 'f', 'k', 'celsius', 'fahrenheit', 'kelvin', '°c', '°f', '°k'];
           const fromKey = unitFrom.toLowerCase().replace('°', '').trim(), toKey = unitTo.toLowerCase().replace('°', '').trim();
-          if (tempKeys.some((k) => fromKey.includes(k)) || tempKeys.some((k) => toKey.includes(k))) {
+          if (tempKeys.includes(fromKey) && tempKeys.includes(toKey)) {
             const converted = convertTemperature(val1, fromKey, toKey); result = converted;
             const toLabel = toKey === 'f' || toKey === 'fahrenheit' ? '°F' : toKey === 'k' || toKey === 'kelvin' ? 'K' : '°C';
             const fromLabel = fromKey === 'f' || fromKey === 'fahrenheit' ? '°F' : fromKey === 'k' || fromKey === 'kelvin' ? 'K' : '°C';
@@ -1243,8 +1343,9 @@ export const calculateTool = tool(
           formula = `${val1} ${unitFrom} = ${fmtNum(converted)} ${unitTo}`; steps = [`${val1} ${unitFrom} → SI base: ${fmtNum(inSI)}`, `÷ ${toUnit.factor} → ${fmtNum(converted)} ${unitTo}`];
           break;
         case 'bmi':
-          if (val1 === undefined || val2 === undefined) throw new Error('Weight (kg) and height (cm) required.');
+          if (val1 === undefined || val2 === undefined || val1 <= 0 || val2 <= 0) throw new Error('Valid positive weight (kg) and height (cm) required.');
           const heightM = val2 > 3 ? val2 / 100 : val2;
+          if (heightM <= 0) throw new Error('Height must be greater than zero.');
           const bmi = val1 / (heightM * heightM);
           let category, advice;
           if (bmi < 18.5) { category = 'Underweight'; advice = 'Consider consulting a nutritionist.'; } else if (bmi < 25) { category = 'Normal Weight'; advice = 'Great — maintain your healthy lifestyle!'; } else if (bmi < 30) { category = 'Overweight'; advice = 'Light exercise and diet adjustments can help.'; } else { category = 'Obese'; advice = 'Consult a healthcare provider for guidance.'; }
@@ -1301,41 +1402,52 @@ export const calculateTool = tool(
 export const getDailyBriefingTool = tool(
   async ({ location, cryptoCoin }) => {
     try {
-      const weatherRes = await getWeatherForecastTool.invoke({ location });
+      const [weatherSettled, newsSettled, cryptoSettled, quoteSettled] = await Promise.allSettled([
+        getWeatherForecastTool.invoke({ location }),
+        getNewsTool.invoke({ query: 'world', category: 'world' }),
+        cryptoCoin ? getCryptoPriceTool.invoke({ coinId: cryptoCoin }) : Promise.resolve(null),
+        fetchWithCacheAndRetry('https://dummyjson.com/quotes/random', {}, 86400000, 0, 2500),
+      ]);
+
       let weatherData = null;
-      const wMatch = weatherRes.match(/\|\|\s*CARD\s*:\s*FORECAST\s*:\s*([\s\S]*?)\|\|/i);
-      if (wMatch) { try { weatherData = JSON.parse(wMatch[1]); } catch { } }
-
-      const newsRes = await getNewsTool.invoke({ query: 'world', category: 'world' });
-      let newsData = [];
-      const nMatch = newsRes.match(/\|\|\s*CARD\s*:\s*NEWS\s*:\s*([\s\S]*?)\|\|/i);
-      if (nMatch) { try { newsData = JSON.parse(nMatch[1]).articles; } catch { } }
-
-      let cryptoData = null;
-      if (cryptoCoin) {
-        const cRes = await getCryptoPriceTool.invoke({ coinId: cryptoCoin });
-        const cMatch = cRes.match(/\|\|\s*CARD\s*:\s*CRYPTO\s*:\s*([^:]+):([^:]+):([^|]+)\|\|/i);
-        if (cMatch) { cryptoData = { coin: cMatch[1], price: cMatch[2], change: cMatch[3] }; }
+      if (weatherSettled.status === 'fulfilled' && weatherSettled.value) {
+        const wMatch = weatherSettled.value.match(/\|\|\s*CARD\s*:\s*FORECAST\s*:\s*([\s\S]*?)\|\|/i);
+        if (wMatch) { try { weatherData = JSON.parse(wMatch[1]); } catch { } }
       }
 
-      const qUrl = 'https://api.quotable.io/quotes/random?tags=inspirational|success';
-      let quoteData = null;
-      try {
-        const qRes = await fetchWithCacheAndRetry(qUrl, {}, 86400000);
-        if (qRes?.[0]) quoteData = { content: qRes[0].content, author: qRes[0].author };
-      } catch {
-        quoteData = { content: "The secret of getting ahead is getting started.", author: "Mark Twain" };
+      let newsData = [];
+      if (newsSettled.status === 'fulfilled' && newsSettled.value) {
+        const nMatch = newsSettled.value.match(/\|\|\s*CARD\s*:\s*NEWS\s*:\s*([\s\S]*?)\|\|/i);
+        if (nMatch) { try { const parsed = JSON.parse(nMatch[1]); newsData = Array.isArray(parsed?.articles) ? parsed.articles : []; } catch { } }
+      }
+
+      let cryptoData = null;
+      if (cryptoSettled.status === 'fulfilled' && cryptoSettled.value) {
+        const cMatch = cryptoSettled.value.match(/\|\|\s*CARD\s*:\s*CRYPTO\s*:\s*([\s\S]*?)\|\|/i);
+        if (cMatch) {
+          const parts = cMatch[1].split(':').map(p => p.trim());
+          if (parts.length >= 4) {
+            cryptoData = { coin: parts.slice(0, parts.length - 3).join(':'), symbol: parts[parts.length - 3], price: parts[parts.length - 2], change: parts[parts.length - 1] };
+          } else if (parts.length >= 3) {
+            cryptoData = { coin: parts.slice(0, parts.length - 2).join(':'), price: parts[parts.length - 2], change: parts[parts.length - 1] };
+          }
+        }
+      }
+
+      let quoteData = { content: "The secret of getting ahead is getting started.", author: "Mark Twain" };
+      if (quoteSettled.status === 'fulfilled' && quoteSettled.value?.quote) {
+        quoteData = { content: quoteSettled.value.quote, author: quoteSettled.value.author || 'Unknown' };
       }
 
       const now = new Date();
       const dateStr = now.toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', weekday: 'long', month: 'long', day: 'numeric' });
 
-      const hour = parseInt(now.toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', hour12: false }));
+      const hour = parseInt(now.toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', hourCycle: 'h23' }), 10) % 24;
       const greeting = hour < 12 ? 'Good Morning' : hour < 17 ? 'Good Afternoon' : 'Good Evening';
 
       const cardPayload = JSON.stringify({
         greeting, date: dateStr,
-        weather: weatherData ? { currentTemp: weatherData.currentTemp, condition: weatherData.currentCondition, high: weatherData.days?.[0]?.high, low: weatherData.days?.[0]?.low } : null,
+        weather: weatherData && !weatherData.error ? { location: weatherData.location || location, currentTemp: weatherData.currentTemp, condition: weatherData.currentCondition, high: weatherData.days?.[0]?.high, low: weatherData.days?.[0]?.low } : null,
         headlines: newsData.slice(0, 3),
         crypto: cryptoData,
         quote: quoteData,
@@ -1368,7 +1480,7 @@ export const createCalendarTool = (userId) =>
     async ({ mode, dateRange, startTime, endTime, summary, description, query }) => {
       try {
         if (!userId) return 'SYSTEM_ERROR: User ID missing.';
-        const user = await User.findById(userId);
+        const user = await User.findById(userId).select('gmailAccessToken gmailRefreshToken').lean();
         if (!user || !user.gmailAccessToken || !user.gmailRefreshToken) {
           return `Action failed. YOU MUST APPEND THIS EXACT STRING TO YOUR RESPONSE: ||CARD:RECEIPT:Calendar Error:Please link your Google Account to enable Calendar access.||`;
         }
@@ -1392,11 +1504,11 @@ export const createCalendarTool = (userId) =>
           const event = { summary, description, start: { dateTime: st.toISOString(), timeZone: 'Asia/Kolkata' }, end: { dateTime: et.toISOString(), timeZone: 'Asia/Kolkata' } };
           const response = await calendar.events.insert({ calendarId: 'primary', resource: event });
 
-          const cardPayload = JSON.stringify({ mode: 'create', event: { summary: response.data.summary, start: response.data.start.dateTime, link: response.data.htmlLink } });
+          const cardPayload = JSON.stringify({ mode: 'create', event: { summary: response.data.summary, start: response.data.start?.dateTime || response.data.start?.date, link: response.data.htmlLink } });
           return `Event created. YOU MUST APPEND THIS EXACT STRING TO YOUR RESPONSE: ||CARD:CALENDAR:${cardPayload}||`;
         }
 
-        else if (activeMode === 'get_schedule') {
+        else if (activeMode === 'get_schedule' || activeMode === 'find_free_slots') {
           const tMin = new Date(); tMin.setHours(0, 0, 0, 0);
           const tMax = new Date(); tMax.setHours(23, 59, 59, 999);
           if (dateRange === 'tomorrow') {
@@ -1405,8 +1517,32 @@ export const createCalendarTool = (userId) =>
             tMax.setDate(tMax.getDate() + 7);
           }
 
-          const response = await calendar.events.list({ calendarId: 'primary', timeMin: tMin.toISOString(), timeMax: tMax.toISOString(), maxResults: 10, singleEvents: true, orderBy: 'startTime' });
-          const events = response.data.items.map(e => ({ id: e.id, summary: e.summary, start: e.start.dateTime || e.start.date, end: e.end.dateTime || e.end.date, link: e.htmlLink }));
+          const response = await calendar.events.list({ calendarId: 'primary', timeMin: tMin.toISOString(), timeMax: tMax.toISOString(), maxResults: 20, singleEvents: true, orderBy: 'startTime' });
+          const events = (response.data.items || []).map(e => ({ id: e.id, summary: e.summary, start: e.start?.dateTime || e.start?.date, end: e.end?.dateTime || e.end?.date, link: e.htmlLink }));
+
+          if (activeMode === 'find_free_slots') {
+            const targetDateStr = tMin.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+            const workStart = new Date(`${targetDateStr}T09:00:00+05:30`).getTime();
+            const workEnd = new Date(`${targetDateStr}T18:00:00+05:30`).getTime();
+            const busy = events
+              .map(e => ({ s: new Date(e.start).getTime(), e: new Date(e.end).getTime() }))
+              .filter(b => !isNaN(b.s) && !isNaN(b.e) && b.e > workStart && b.s < workEnd)
+              .sort((a, b) => a.s - b.s);
+            const fmtSlot = (ms) => new Date(ms).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hour12: true });
+            const freeSlots = [];
+            let cursor = workStart;
+            for (const b of busy) {
+              if (b.s > cursor + 15 * 60000) {
+                freeSlots.push({ start: fmtSlot(cursor), end: fmtSlot(Math.min(b.s, workEnd)) });
+              }
+              cursor = Math.max(cursor, b.e);
+            }
+            if (cursor + 15 * 60000 <= workEnd) {
+              freeSlots.push({ start: fmtSlot(cursor), end: fmtSlot(workEnd) });
+            }
+            const cardPayload = JSON.stringify({ mode: 'schedule', dateRange: dateRange || 'today', totalEvents: events.length, events, freeSlots });
+            return `Free slots calculated. YOU MUST APPEND THIS EXACT STRING TO YOUR RESPONSE: ||CARD:CALENDAR:${cardPayload}||`;
+          }
 
           const cardPayload = JSON.stringify({ mode: 'schedule', dateRange: dateRange || 'today', totalEvents: events.length, events });
           return `Schedule fetched. YOU MUST APPEND THIS EXACT STRING TO YOUR RESPONSE: ||CARD:CALENDAR:${cardPayload}||`;
@@ -1542,9 +1678,10 @@ export const getMusicTool = tool(
         const trackAlbum = track.releases?.[0]?.title || 'Single/Unknown Album';
         const releaseDate = track.releases?.[0]?.date || 'Unknown Year';
         const lengthMs = track.length || 0;
-        const mins = Math.floor(lengthMs / 60000);
-        const secs = ((lengthMs % 60000) / 1000).toFixed(0);
-        const duration = lengthMs > 0 ? `${mins}:${secs.padStart(2, '0')}` : 'Unknown';
+        const totalSecs = Math.round(lengthMs / 1000);
+        const mins = Math.floor(totalSecs / 60);
+        const secs = String(totalSecs % 60).padStart(2, '0');
+        const duration = lengthMs > 0 ? `${mins}:${secs}` : 'Unknown';
 
         cardPayload = JSON.stringify({ queryType: 'song_info', title: track.title, artist: trackArtist, album: trackAlbum, releaseYear: releaseDate.substring(0, 4), duration: duration, spotifySearchUrl: `https://open.spotify.com/search/${encodeURIComponent(trackArtist + ' ' + track.title)}` });
       }

@@ -10,6 +10,7 @@ import chatRoutes from './routes/chatRoutes.js';
 import memoryRoutes from './routes/memoryRoutes.js';
 import sportsRoutes from './routes/sportsRoutes.js';
 import learnRoutes from './routes/learnRoutes.js';
+import { warmUpEmbeddings } from './services/memory.js';
 
 dotenv.config();
 
@@ -17,12 +18,15 @@ dotenv.config();
 // 🛡️ OMNI-AUDIT FIX: [MEM-LEAK-03] Global Process Safety Net
 // ============================================================================
 
+let server = null;
+
 process.on('unhandledRejection', (reason, promise) => {
     console.error('🚨 [PROCESS] Unhandled Promise Rejection:', reason);
 });
 
 process.on('uncaughtException', (err) => {
     console.error('🚨 [PROCESS] Uncaught Exception — shutting down gracefully:', err);
+    server?.close();
     setTimeout(() => process.exit(1), 1000);
 });
 
@@ -111,6 +115,9 @@ app.get('/', (req, res) => {
 
 app.use((err, req, res, next) => {
     console.error('🚨 [EXPRESS] Unhandled Error:', err.message);
+    if (err.message === 'Not allowed by CORS') {
+        return res.status(403).json({ error: true, message: 'Not allowed by CORS' });
+    }
     if (err instanceof SyntaxError && err.status === 400 && 'body' in err) {
         return res.status(400).json({ error: true, message: 'Malformed JSON payload' });
     }
@@ -123,6 +130,7 @@ app.use((err, req, res, next) => {
 
 const PORT = process.env.PORT || 5000;
 
-app.listen(PORT, () => {
+server = app.listen(PORT, () => {
     console.log(`🚀 Voxa Engine live on port ${PORT}`);
+    warmUpEmbeddings();
 });

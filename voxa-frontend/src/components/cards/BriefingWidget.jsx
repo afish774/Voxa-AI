@@ -96,7 +96,7 @@ const BriefingWidget = ({ data }) => {
                 {weather.currentTemp}°
               </span>
               <span className="text-[11px] sm:text-[12px] font-medium text-white/40 mt-1">
-                H:{weather.high}° L:{weather.low}°
+                H:{weather.high ?? '--'}° L:{weather.low ?? '--'}°
               </span>
             </div>
           </div>
@@ -111,40 +111,52 @@ const BriefingWidget = ({ data }) => {
               <span className="text-[11px] font-bold uppercase tracking-wider text-white/50">Top Stories</span>
             </div>
             <div className="flex flex-col gap-3.5">
-              {safeHeadlines.map((hl, i) => (
-                <div key={i} className="flex flex-col group cursor-pointer">
-                  <span className="text-[14px] sm:text-[15px] font-semibold text-white/90 leading-snug line-clamp-2 group-hover:text-[#0A84FF] transition-colors">
-                    {hl.title}
-                  </span>
-                  <div className="flex items-center gap-2 mt-1.5">
-                    <span className="text-[11px] text-white/40 font-medium">{hl.source || 'News'}</span>
-                    {i === 0 && <ChevronRight className="w-3 h-3 text-white/20 group-hover:text-[#0A84FF] transition-colors" />}
-                  </div>
-                </div>
-              ))}
+              {safeHeadlines.map((hl, i) => {
+                const Tag = hl.url ? 'a' : 'div';
+                const linkProps = hl.url ? { href: hl.url, target: '_blank', rel: 'noopener noreferrer' } : {};
+                return (
+                  <Tag key={i} {...linkProps} className="flex flex-col group cursor-pointer no-underline">
+                    <span className="text-[14px] sm:text-[15px] font-semibold text-white/90 leading-snug line-clamp-2 group-hover:text-[#0A84FF] transition-colors">
+                      {hl.title}
+                    </span>
+                    <div className="flex items-center gap-2 mt-1.5">
+                      <span className="text-[11px] text-white/40 font-medium">{hl.source || 'News'}</span>
+                      {hl.url && <ChevronRight className="w-3 h-3 text-white/20 group-hover:text-[#0A84FF] transition-colors" />}
+                    </div>
+                  </Tag>
+                );
+              })}
             </div>
           </div>
         )}
 
         {/* ─── 3. Crypto/Market Panel ─── */}
-        {crypto && crypto.coin && (
-          <div className="flex items-center justify-between p-4 sm:p-5 rounded-[24px] mb-3"
-            style={{ background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.05)' }}>
-            <div className="flex items-center gap-3">
-              <div className="flex flex-col">
-                <span className="text-[14px] sm:text-[15px] font-semibold text-white/90 capitalize">{crypto.coin}</span>
-                <div className="flex items-center gap-1 mt-0.5"
-                  style={{ color: parseFloat(crypto.change || 0) >= 0 ? '#30D158' : '#FF453A' }}>
-                  {parseFloat(crypto.change || 0) >= 0 ? <TrendingUp className="w-3.5 h-3.5" /> : <TrendingDown className="w-3.5 h-3.5" />}
-                  <span className="text-[12px] font-bold">{Math.abs(parseFloat(crypto.change || 0)).toFixed(2)}%</span>
+        {crypto && crypto.coin && (() => {
+          const cPrice = parseFloat(crypto.price);
+          const cChange = parseFloat(crypto.change);
+          const hasPrice = Number.isFinite(cPrice);
+          const hasChange = Number.isFinite(cChange);
+          return (
+            <div className="flex items-center justify-between p-4 sm:p-5 rounded-[24px] mb-3"
+              style={{ background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.05)' }}>
+              <div className="flex items-center gap-3">
+                <div className="flex flex-col">
+                  <span className="text-[14px] sm:text-[15px] font-semibold text-white/90 capitalize">{crypto.coin}</span>
+                  {hasChange && (
+                    <div className="flex items-center gap-1 mt-0.5"
+                      style={{ color: cChange >= 0 ? '#30D158' : '#FF453A' }}>
+                      {cChange >= 0 ? <TrendingUp className="w-3.5 h-3.5" /> : <TrendingDown className="w-3.5 h-3.5" />}
+                      <span className="text-[12px] font-bold">{Math.abs(cChange).toFixed(2)}%</span>
+                    </div>
+                  )}
                 </div>
               </div>
+              <span className="text-[18px] sm:text-[20px] font-bold text-white tabular-nums tracking-tight">
+                {hasPrice ? `$${cPrice.toLocaleString('en-US', { maximumFractionDigits: 2 })}` : (crypto.price || '--')}
+              </span>
             </div>
-            <span className="text-[18px] sm:text-[20px] font-bold text-white tabular-nums tracking-tight">
-              ${parseFloat(crypto.price || 0).toLocaleString('en-US', { maximumFractionDigits: 2 })}
-            </span>
-          </div>
-        )}
+          );
+        })()}
 
         {/* ─── 4. Inspiration Quote Panel ─── */}
         {quote && quote.content && (

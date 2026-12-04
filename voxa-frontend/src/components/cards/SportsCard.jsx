@@ -1,6 +1,6 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { motion } from 'framer-motion';
-import { ArrowUpRight } from 'lucide-react';
+import { ArrowUpRight, AlertTriangle } from 'lucide-react';
 
 // ═══════════════════════════════════════════════════════════════════
 // NATIONAL FLAG CODES — Source 1: flagcdn.com (free, no API key)
@@ -90,7 +90,7 @@ const clubLogoUrls = {
   'Espanyol': 'https://upload.wikimedia.org/wikipedia/en/9/92/RCD_Espanyol_crest.svg',
   'Girona': 'https://upload.wikimedia.org/wikipedia/en/f/f7/Girona_FC_Logo.svg',
   'Athletic Club': 'https://upload.wikimedia.org/wikipedia/en/9/98/Club_Athletic_Bilbao_logo.svg',
-  'Rayo Vellecano': 'https://upload.wikimedia.org/wikipedia/en/d/d8/Rayo_Vallecano_logo.svg',
+  'Rayo Vallecano': 'https://upload.wikimedia.org/wikipedia/en/d/d8/Rayo_Vallecano_logo.svg',
   'Valencia': 'https://upload.wikimedia.org/wikipedia/en/c/ce/Valenciacf.svg',
   'Mallorca': 'https://upload.wikimedia.org/wikipedia/en/e/e0/Rcd_mallorca.svg',
   'Sevilla': 'https://upload.wikimedia.org/wikipedia/en/3/3b/Sevilla_FC_logo.svg',
@@ -116,7 +116,6 @@ const clubLogoUrls = {
   'Mönchengladbach': 'https://upload.wikimedia.org/wikipedia/commons/8/81/Borussia_M%C3%B6nchengladbach_logo.svg',
   'St. Pauli': 'https://upload.wikimedia.org/wikipedia/en/8/8f/FC_St._Pauli_logo_%282018%29.svg',
   'Wolfsburg': 'https://upload.wikimedia.org/wikipedia/commons/c/ce/VfL_Wolfsburg_Logo.svg',
-  'Heidenheim': 'https://en.wikipedia.org/wiki/1._FC_Heidenheim',
   // Serie A
   'Juventus': 'https://upload.wikimedia.org/wikipedia/commons/e/ed/Juventus_FC_-_logo_black_%28Italy%2C_2020%29.svg',
   'AC Milan': 'https://upload.wikimedia.org/wikipedia/commons/d/d0/Logo_of_AC_Milan.svg',
@@ -148,10 +147,9 @@ const clubLogoUrls = {
   'Monaco': 'https://upload.wikimedia.org/wikipedia/en/c/cf/LogoASMonacoFC2021.svg',
   'Strasbourg': 'https://upload.wikimedia.org/wikipedia/en/8/80/Racing_Club_de_Strasbourg_logo.svg',
   'Lorient': 'https://upload.wikimedia.org/wikipedia/en/4/4c/FC_Lorient_logo.svg',
-  'Toulouse ': 'https://upload.wikimedia.org/wikipedia/en/6/63/Toulouse_FC_2018_logo.svg',
-  'Brest': 'https://upload.wikimedia.org/wikipedia/en/6/63/Toulouse_FC_2018_logo.svg',
+  'Toulouse': 'https://upload.wikimedia.org/wikipedia/en/6/63/Toulouse_FC_2018_logo.svg',
   'Paris FC': 'https://upload.wikimedia.org/wikipedia/en/9/9f/Paris_FC_logo.svg',
-  'Angers ': 'https://upload.wikimedia.org/wikipedia/commons/f/f6/Angers_Sporting_Club_de_l%27Ouest_logo.svg',
+  'Angers': 'https://upload.wikimedia.org/wikipedia/commons/f/f6/Angers_Sporting_Club_de_l%27Ouest_logo.svg',
   'Le Havre': 'https://upload.wikimedia.org/wikipedia/en/f/fc/Le_Havre_AC_logo.svg',
   'Nice': 'https://upload.wikimedia.org/wikipedia/en/2/2e/OGC_Nice_logo.svg',
   'Auxerre': 'https://upload.wikimedia.org/wikipedia/en/5/51/AJAuxerreLogo.svg',
@@ -168,7 +166,7 @@ const clubLogoUrls = {
   'Sri Lanka': 'https://upload.wikimedia.org/wikipedia/commons/1/11/Flag_of_Sri_Lanka.svg',
   'Zimbabwe': 'https://upload.wikimedia.org/wikipedia/commons/6/6a/Flag_of_Zimbabwe.svg',
   'Bangladesh': 'https://upload.wikimedia.org/wikipedia/commons/f/f9/Flag_of_Bangladesh.svg',
-  'Afganistan': 'https://upload.wikimedia.org/wikipedia/commons/c/cd/Flag_of_Afghanistan_%282013%E2%80%932021%29.svg',
+  'Afghanistan': 'https://upload.wikimedia.org/wikipedia/commons/c/cd/Flag_of_Afghanistan_%282013%E2%80%932021%29.svg',
   'Ireland': 'https://upload.wikimedia.org/wikipedia/en/0/0c/Ireland_cricket_logo.svg',
 };
 
@@ -190,6 +188,7 @@ const normalizeTeamName = (name) => {
 const findClubLogoUrl = (teamName) => {
   if (!teamName) return null;
   const normalized = normalizeTeamName(teamName);
+  if (!normalized) return null;
 
   // Pass 1: Exact match on raw key
   if (clubLogoUrls[teamName]) return clubLogoUrls[teamName];
@@ -200,10 +199,12 @@ const findClubLogoUrl = (teamName) => {
   }
 
   // Pass 3: Partial substring match (handles "Manchester United FC" → "Manchester United")
-  for (const key of Object.keys(clubLogoUrls)) {
-    const normKey = normalizeTeamName(key);
-    if (normKey.length > 3 && (normalized.includes(normKey) || normKey.includes(normalized))) {
-      return clubLogoUrls[key];
+  if (normalized.length > 2) {
+    for (const key of Object.keys(clubLogoUrls)) {
+      const normKey = normalizeTeamName(key);
+      if (normKey.length > 3 && (normalized.includes(normKey) || normKey.includes(normalized))) {
+        return clubLogoUrls[key];
+      }
     }
   }
 
@@ -211,27 +212,27 @@ const findClubLogoUrl = (teamName) => {
 };
 
 // ═══════════════════════════════════════════════════════════════════
-// getTeamLogo — Three-source waterfall (flags → clubs → SVG shield)
+// TeamLogo — Three-source waterfall (flags → clubs → SVG shield)
 // ═══════════════════════════════════════════════════════════════════
-const getTeamLogo = (teamName) => {
+const TeamLogo = ({ teamName }) => {
+  const [imgError, setImgError] = useState(false);
+
   if (!teamName) return null;
 
-  // Source 1: National flags via flagcdn.com — rendered as a circle
-  if (nationalFlagCodes[teamName]) {
+  if (!imgError && nationalFlagCodes[teamName]) {
     return (
       <div className="w-12 h-12 rounded-full overflow-hidden border-2 border-white/20 bg-zinc-800 flex-shrink-0">
         <img
           src={`https://flagcdn.com/w80/${nationalFlagCodes[teamName]}.png`}
           alt={teamName}
           className="w-full h-full object-cover"
-          onError={(e) => { e.currentTarget.style.display = 'none'; }}
+          onError={() => setImgError(true)}
         />
       </div>
     );
   }
 
-  // ⚽ LOGO FIX: Use fuzzy matching instead of exact key lookup
-  const logoUrl = findClubLogoUrl(teamName);
+  const logoUrl = !imgError ? findClubLogoUrl(teamName) : null;
   if (logoUrl) {
     return (
       <div className="w-12 h-12 rounded-xl overflow-hidden border border-white/20 bg-white p-1 flex-shrink-0">
@@ -239,13 +240,12 @@ const getTeamLogo = (teamName) => {
           src={logoUrl}
           alt={teamName}
           className="w-full h-full object-contain"
-          onError={(e) => { e.currentTarget.style.display = 'none'; }}
+          onError={() => setImgError(true)}
         />
       </div>
     );
   }
 
-  // Source 3: Fallback heraldic SVG shield (Rule C — camelCase attributes only)
   const hue = teamName.charCodeAt(0) * 7 % 360;
   return (
     <svg width={48} height={48} viewBox="0 0 48 48" className="flex-shrink-0">
@@ -282,6 +282,11 @@ const FootballCard = ({ data }) => {
 
   const scoreA = data.teamA?.score ?? 0;
   const scoreB = data.teamB?.score ?? 0;
+  const numA = Number(scoreA);
+  const numB = Number(scoreB);
+  const comparable = Number.isFinite(numA) && Number.isFinite(numB);
+  const aDimmed = comparable && numA < numB;
+  const bDimmed = comparable && numB < numA;
 
   return (
     <motion.div
@@ -321,15 +326,9 @@ const FootballCard = ({ data }) => {
         <div className="flex items-center justify-between">
           {/* Team A */}
           <div className="flex flex-col items-center gap-2 flex-1">
-            {getTeamLogo(data.teamA?.name)}
+            <TeamLogo teamName={data.teamA?.name} />
             <span
-              className={
-                scoreA > scoreB
-                  ? 'text-white font-medium text-sm'
-                  : scoreA === scoreB
-                    ? 'text-white font-medium text-sm'
-                    : 'text-white/40 font-medium text-sm'
-              }
+              className={aDimmed ? 'text-white/40 font-medium text-sm text-center' : 'text-white font-medium text-sm text-center'}
             >
               {data.teamA?.code || data.teamA?.name}
             </span>
@@ -344,15 +343,9 @@ const FootballCard = ({ data }) => {
 
           {/* Team B */}
           <div className="flex flex-col items-center gap-2 flex-1">
-            {getTeamLogo(data.teamB?.name)}
+            <TeamLogo teamName={data.teamB?.name} />
             <span
-              className={
-                scoreB > scoreA
-                  ? 'text-white font-medium text-sm'
-                  : scoreB === scoreA
-                    ? 'text-white font-medium text-sm'
-                    : 'text-white/40 font-medium text-sm'
-              }
+              className={bDimmed ? 'text-white/40 font-medium text-sm text-center' : 'text-white font-medium text-sm text-center'}
             >
               {data.teamB?.code || data.teamB?.name}
             </span>
@@ -420,11 +413,12 @@ const CricketCard = ({ data }) => {
       <p className="text-slate-800 font-medium text-sm mb-4">{data.league}</p>
 
       {/* ─── Batting Team Row (full brightness — active team) ─── */}
-      <div className="flex items-center justify-between mb-3">
-        <div className="flex items-center gap-3">
-          {getTeamLogo(data.battingTeam)}
+      <div className="flex items-center justify-between gap-3 mb-3">
+        <div className="flex items-center gap-3 min-w-0">
+          <TeamLogo teamName={data.battingTeam} />
+          <span className="text-slate-900 font-semibold text-base truncate">{data.battingTeam}</span>
         </div>
-        <span className="text-slate-900 font-bold text-2xl">
+        <span className="text-slate-900 font-bold text-2xl shrink-0">
           {data.battingScore}
           {data.battingOvers && (
             <span className="text-slate-600 font-normal text-base"> ({data.battingOvers})</span>
@@ -433,12 +427,13 @@ const CricketCard = ({ data }) => {
       </div>
 
       {/* ─── Bowling Team Row (faded — secondary team) ─── */}
-      <div className="opacity-60">
-        <div className="flex items-center justify-between mb-3">
-          <div className="flex items-center gap-3">
-            {getTeamLogo(data.bowlingTeam)}
+      <div className="opacity-70">
+        <div className="flex items-center justify-between gap-3 mb-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <TeamLogo teamName={data.bowlingTeam} />
+            <span className="text-slate-900 font-semibold text-base truncate">{data.bowlingTeam}</span>
           </div>
-          <span className="text-slate-900 font-bold text-2xl">
+          <span className="text-slate-900 font-bold text-2xl shrink-0">
             {data.bowlingScore || '-'}
             {data.bowlingOvers && (
               <span className="text-slate-600 font-normal text-base"> ({data.bowlingOvers})</span>
@@ -466,6 +461,18 @@ const CricketCard = ({ data }) => {
 // SportsCard — Pure router component (no UI logic, just field check)
 // ═══════════════════════════════════════════════════════════════════
 const SportsCard = ({ data }) => {
+  if (data?.error) {
+    return (
+      <motion.div initial={{ opacity: 0, y: 15 }} animate={{ opacity: 1, y: 0 }}
+        className="w-full max-w-[420px] rounded-[24px] p-5 mt-5"
+        style={{ background: 'rgba(28, 28, 30, 0.8)', border: '1px solid rgba(255,69,58,0.2)' }}>
+        <div className="flex items-center gap-2">
+          <AlertTriangle className="w-4 h-4 text-[#FF453A] shrink-0" />
+          <span className="text-[13px] text-[#FF453A] font-medium tracking-tight break-words">{data.error}</span>
+        </div>
+      </motion.div>
+    );
+  }
   if (data?.teamA) return <FootballCard data={data} />;
   if (data?.battingTeam) return <CricketCard data={data} />;
   return null;

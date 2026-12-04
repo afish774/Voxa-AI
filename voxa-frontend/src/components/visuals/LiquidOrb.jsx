@@ -1,11 +1,12 @@
-import React from "react";
+import React, { memo, useRef } from "react";
 import { motion, useTime, useTransform, useMotionTemplate } from "framer-motion";
 import { PHASE_CONFIG, PHASES } from "../../config/constants";
 
-export default function LiquidOrb({ onTap, onCameraMode, phase, theme, isCameraMode, isAppMuted }) {
-    const cfg = PHASE_CONFIG[phase];
+const LiquidOrb = memo(function LiquidOrb({ onTap, onCameraMode, phase, theme, isCameraMode, isAppMuted }) {
+    const cfg = PHASE_CONFIG[phase] || PHASE_CONFIG[PHASES.IDLE];
     const isActive = phase !== PHASES.IDLE;
     const time = useTime();
+    const lastPanAtRef = useRef(0);
 
     const g1x = useTransform(time, t => 40 + Math.sin(t / 900) * 26);
     const g1y = useTransform(time, t => 38 + Math.cos(t / 1200) * 20);
@@ -21,11 +22,14 @@ export default function LiquidOrb({ onTap, onCameraMode, phase, theme, isCameraM
 
     return (
         <motion.button
-            onClick={onTap}
+            onClick={() => {
+                if (Date.now() - lastPanAtRef.current < 350) return;
+                onTap();
+            }}
             onPanEnd={(e, info) => {
                 if (info.offset.y < -50 && !isCameraMode && !isAppMuted) {
+                    lastPanAtRef.current = Date.now();
                     onCameraMode();
-                    onTap();
                 }
             }}
             whileTap={{ scale: 0.94 }} whileHover={{ scale: 1.05 }}
@@ -40,10 +44,12 @@ export default function LiquidOrb({ onTap, onCameraMode, phase, theme, isCameraM
             {isActive && !isCameraMode && <div style={{ position: "absolute", top: "11%", left: "17%", width: "40%", height: "28%", borderRadius: "50%", background: "rgba(255,255,255,0.18)", filter: "blur(5px)", pointerEvents: "none" }} />}
 
             {!isCameraMode ? (
-                <svg style={{ position: "relative", zIndex: 2 }} width="clamp(20px,2.4vw,24px)" height="clamp(20px,2.4vw,24px)" viewBox="0 0 24 24" fill="none" stroke={isActive ? "#ffffff" : theme.text} strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z" /><path d="M19 10v2a7 7 0 0 1-14 0v-2" /><line x1="12" y1="19" x2="12" y2="23" /><line x1="8" y1="23" x2="16" y2="23" /></svg>
+                <svg style={{ position: "relative", zIndex: 2, width: "clamp(20px,2.4vw,24px)", height: "clamp(20px,2.4vw,24px)" }} viewBox="0 0 24 24" fill="none" stroke={isActive ? "#ffffff" : theme.text} strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z" /><path d="M19 10v2a7 7 0 0 1-14 0v-2" /><line x1="12" y1="19" x2="12" y2="23" /><line x1="8" y1="23" x2="16" y2="23" /></svg>
             ) : (
                 <motion.div animate={{ scale: [1, 1.15, 1] }} transition={{ repeat: Infinity, duration: 2, ease: "easeInOut" }} style={{ width: 14, height: 14, borderRadius: "50%", background: "#fff", position: "relative", zIndex: 2 }} />
             )}
         </motion.button>
     );
-}
+});
+
+export default LiquidOrb;

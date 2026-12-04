@@ -2,6 +2,14 @@ import React, { useMemo } from 'react';
 import { motion } from 'framer-motion';
 import { Wind, CloudRain, Droplets } from 'lucide-react';
 
+// Deterministic pseudo-random generator (pure across renders for React Compiler)
+const seededRandom = (seed) => {
+  const x = Math.sin(seed * 9301 + 49297) * 233280;
+  return x - Math.floor(x);
+};
+
+const AUTUMN_PALETTE = ['#D97706', '#B45309', '#92400E', '#DC2626', '#F59E0B', '#CA8A04'];
+
 // ═══════════════════════════════════════════════════════════════════
 // 🌨️  SCENE 1: SNOWFALL — Soft, slow-falling white circles with drift
 // ═══════════════════════════════════════════════════════════════════
@@ -9,12 +17,12 @@ const SnowEffect = () => {
   const flakes = useMemo(() =>
     Array.from({ length: 24 }, (_, i) => ({
       id: i,
-      left: `${Math.random() * 100}%`,
-      size: 2 + Math.random() * 4,
-      dur: 6 + Math.random() * 8,
-      delay: Math.random() * 8,
-      drift: 15 + Math.random() * 25,
-      peak: 0.25 + Math.random() * 0.45,
+      left: `${seededRandom(i * 6 + 1) * 100}%`,
+      size: 2 + seededRandom(i * 6 + 2) * 4,
+      dur: 6 + seededRandom(i * 6 + 3) * 8,
+      delay: seededRandom(i * 6 + 4) * 8,
+      drift: 15 + seededRandom(i * 6 + 5) * 25,
+      peak: 0.25 + seededRandom(i * 6 + 6) * 0.45,
     })), []);
 
   return flakes.map(f => (
@@ -43,17 +51,16 @@ const SnowEffect = () => {
 // 🍂  SCENE 2: AUTUMN LEAVES — Swaying orange/brown leaf SVGs tumbling
 // ═══════════════════════════════════════════════════════════════════
 const AutumnEffect = () => {
-  const PALETTE = ['#D97706', '#B45309', '#92400E', '#DC2626', '#F59E0B', '#CA8A04'];
   const leaves = useMemo(() =>
     Array.from({ length: 14 }, (_, i) => ({
       id: i,
-      left: `${Math.random() * 100}%`,
-      color: PALETTE[i % PALETTE.length],
-      size: 7 + Math.random() * 6,
-      dur: 5 + Math.random() * 7,
-      delay: Math.random() * 6,
-      spin: 120 + Math.random() * 400,
-      swayAmp: 12 + Math.random() * 18,
+      left: `${seededRandom(100 + i * 6 + 1) * 100}%`,
+      color: AUTUMN_PALETTE[i % AUTUMN_PALETTE.length],
+      size: 7 + seededRandom(100 + i * 6 + 2) * 6,
+      dur: 5 + seededRandom(100 + i * 6 + 3) * 7,
+      delay: seededRandom(100 + i * 6 + 4) * 6,
+      spin: 120 + seededRandom(100 + i * 6 + 5) * 400,
+      swayAmp: 12 + seededRandom(100 + i * 6 + 6) * 18,
     })), []);
 
   return leaves.map(l => (
@@ -84,11 +91,11 @@ const RainEffect = ({ isThunder }) => {
   const drops = useMemo(() =>
     Array.from({ length: 28 }, (_, i) => ({
       id: i,
-      left: `${Math.random() * 100}%`,
-      h: 16 + Math.random() * 24,
-      dur: 0.3 + Math.random() * 0.4,
-      delay: Math.random() * 2.5,
-      peak: 0.2 + Math.random() * 0.35,
+      left: `${seededRandom(300 + i * 5 + 1) * 100}%`,
+      h: 16 + seededRandom(300 + i * 5 + 2) * 24,
+      dur: 0.3 + seededRandom(300 + i * 5 + 3) * 0.4,
+      delay: seededRandom(300 + i * 5 + 4) * 2.5,
+      peak: 0.2 + seededRandom(300 + i * 5 + 5) * 0.35,
     })), []);
 
   return (
@@ -199,11 +206,11 @@ const WindyEffect = () => {
   const streaks = useMemo(() =>
     Array.from({ length: 14 }, (_, i) => ({
       id: i,
-      top: `${6 + Math.random() * 88}%`,
-      w: 50 + Math.random() * 90,
-      dur: 0.9 + Math.random() * 1.4,
-      delay: Math.random() * 3,
-      peak: 0.06 + Math.random() * 0.14,
+      top: `${6 + seededRandom(500 + i * 5 + 1) * 88}%`,
+      w: 50 + seededRandom(500 + i * 5 + 2) * 90,
+      dur: 0.9 + seededRandom(500 + i * 5 + 3) * 1.4,
+      delay: seededRandom(500 + i * 5 + 4) * 3,
+      peak: 0.06 + seededRandom(500 + i * 5 + 5) * 0.14,
     })), []);
 
   return streaks.map(s => (
@@ -377,7 +384,7 @@ const WeatherIcon3D = ({ condition }) => {
 // ═══════════════════════════════════════════════════════════════════
 export default function WeatherCard({
   location, temp, condition, date, windSpeed, rainChance, humidity,
-  data, theme,
+  data,
 }) {
   const _location = location ?? data?.location ?? '';
   const _temp = temp ?? data?.temp;
@@ -392,14 +399,13 @@ export default function WeatherCard({
       initial={{ opacity: 0, y: 15 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.5, ease: [0.23, 1, 0.32, 1] }}
-      className="w-full max-w-[380px] rounded-[36px] p-7 relative overflow-hidden select-none"
+      className="w-full max-w-[380px] rounded-[36px] p-7 mt-5 relative overflow-hidden select-none"
       style={{
         background: 'rgba(11, 11, 12, 0.85)', // Deep matte glass to match Crypto Card
         backdropFilter: 'blur(40px)',
         WebkitBackdropFilter: 'blur(40px)',
         border: '1px solid rgba(255, 255, 255, 0.06)',
         boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.6), inset 0 1px 0 rgba(255, 255, 255, 0.05)',
-        top: '50px',
       }}
     >
       {/* ─── Premium Unified Grid Background ─── */}

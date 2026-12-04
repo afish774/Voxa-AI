@@ -5,19 +5,26 @@ import { Film, Star, Clock, Users, Trophy, ChevronDown } from 'lucide-react';
 // ============================================================================
 // 🎬 MovieWidget — Cinematic Movie/TV Show Card
 // ============================================================================
-// Payload shape (from getMovieTool):
-//   title, year, type, imdbRating, rottenTomatoes, metascore, genre,
-//   director, cast, runtime, plot, poster, rated, awards
-// ============================================================================
 
 const MovieWidget = ({ data }) => {
   const {
-    title = 'Unknown', year, type = 'Movie', imdbRating, rottenTomatoes,
+    title = 'Unknown', year, type, subType, imdbRating, rottenTomatoes,
     metascore, genre, director, cast, runtime, plot, poster, rated, awards, error,
   } = data || {};
   const [plotExpanded, setPlotExpanded] = useState(false);
   const [posterLoaded, setPosterLoaded] = useState(false);
   const [posterError, setPosterError] = useState(false);
+  const resetKey = `${poster || ''}|${title}`;
+  const [prevKey, setPrevKey] = useState(resetKey);
+
+  if (prevKey !== resetKey) {
+    setPrevKey(resetKey);
+    setPosterLoaded(false);
+    setPosterError(false);
+    setPlotExpanded(false);
+  }
+
+  const mediaType = subType || (type && type !== 'movie' ? type : 'Movie');
 
   if (error) {
     return (
@@ -55,42 +62,24 @@ const MovieWidget = ({ data }) => {
       <div className="relative z-10 flex flex-col sm:flex-row gap-0">
         {/* Poster */}
         {poster && !posterError && (
-          <>
-            {/* Mobile: full-width poster with 16:9 aspect ratio */}
-            <div className="sm:hidden relative w-full" style={{ aspectRatio: '16 / 9' }}>
-              {!posterLoaded && (
-                <div className="absolute inset-0 animate-pulse" style={{ background: 'rgba(30,30,35,1)' }} />
-              )}
-              <img
-                src={poster}
-                alt={title}
-                className={`w-full h-full object-cover transition-opacity duration-500 ${posterLoaded ? 'opacity-100' : 'opacity-0'}`}
-                onLoad={() => setPosterLoaded(true)}
-                onError={() => setPosterError(true)}
-              />
-              {/* Bottom gradient for mobile overlay */}
-              <div className="absolute inset-0 pointer-events-none" style={{
-                background: 'linear-gradient(to top, #0B0B0C 0%, rgba(11,11,12,0.4) 50%, transparent 100%)',
-              }} />
-            </div>
-
-            {/* Desktop: side poster */}
-            <div className="hidden sm:block w-[130px] shrink-0 relative">
-              {!posterLoaded && (
-                <div className="absolute inset-0 animate-pulse" style={{ background: 'rgba(30,30,35,1)' }} />
-              )}
-              <img
-                src={poster}
-                alt={title}
-                className={`w-full h-full object-cover transition-opacity duration-500 ${posterLoaded ? 'opacity-100' : 'opacity-0'}`}
-                onLoad={() => setPosterLoaded(true)}
-                onError={() => setPosterError(true)}
-              />
-              <div className="absolute inset-0 pointer-events-none" style={{
-                background: 'linear-gradient(to right, transparent 60%, #0B0B0C 100%)',
-              }} />
-            </div>
-          </>
+          <div className="relative w-full aspect-[16/9] sm:aspect-auto sm:w-[130px] shrink-0">
+            {!posterLoaded && (
+              <div className="absolute inset-0 animate-pulse" style={{ background: 'rgba(30,30,35,1)' }} />
+            )}
+            <img
+              src={poster}
+              alt={title}
+              className={`w-full h-full object-cover transition-opacity duration-500 ${posterLoaded ? 'opacity-100' : 'opacity-0'}`}
+              onLoad={() => setPosterLoaded(true)}
+              onError={() => setPosterError(true)}
+            />
+            <div className="sm:hidden absolute inset-0 pointer-events-none" style={{
+              background: 'linear-gradient(to top, #0B0B0C 0%, rgba(11,11,12,0.4) 50%, transparent 100%)',
+            }} />
+            <div className="hidden sm:block absolute inset-0 pointer-events-none" style={{
+              background: 'linear-gradient(to right, transparent 60%, #0B0B0C 100%)',
+            }} />
+          </div>
         )}
 
         {/* Details */}
@@ -100,7 +89,7 @@ const MovieWidget = ({ data }) => {
           <div className="flex items-start gap-2 mb-1 flex-wrap">
             <span className="px-1.5 sm:px-2 py-0.5 rounded-md text-[9px] sm:text-[10px] font-bold uppercase tracking-wider text-amber-400/80" style={{
               background: 'rgba(245,158,11,0.1)',
-            }}>{type}</span>
+            }}>{mediaType}</span>
             {rated && (
               <span className="px-1.5 py-0.5 rounded text-[9px] font-bold text-[#71717A]" style={{
                 border: '1px solid rgba(255,255,255,0.08)',

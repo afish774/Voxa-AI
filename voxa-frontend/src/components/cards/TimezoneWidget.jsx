@@ -17,7 +17,7 @@ const STATUS_CONFIG = {
 };
 
 const TimezoneWidget = ({ data }) => {
-  const { cities = [], generatedAt, error } = data || {};
+  const { cities = [], error } = data || {};
 
   // ─── Error State ───
   if (error || !cities.length) {
@@ -40,6 +40,8 @@ const TimezoneWidget = ({ data }) => {
     if (!timeStr) return { time: '--:--', ampm: '' };
     const parts = timeStr.split(':');
     let h = parseInt(parts[0], 10);
+    if (Number.isNaN(h)) return { time: '--:--', ampm: '' };
+    h = ((h % 24) + 24) % 24;
     const m = parts[1] || '00';
     const ampm = h >= 12 ? 'PM' : 'AM';
     h = h % 12 || 12;

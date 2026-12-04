@@ -77,20 +77,17 @@ const NewsWidget = ({ data }) => {
         <div className="flex flex-col gap-1">
           {safeArticles.map((article, index) => {
             const isHero = index === 0;
+            const hasUrl = Boolean(article.url && article.url.trim());
+            const Tag = hasUrl ? 'a' : 'div';
+            const linkProps = hasUrl
+              ? { href: article.url, target: '_blank', rel: 'noopener noreferrer' }
+              : {};
 
             return (
-              <a
+              <Tag
                 key={index}
-                href={article.url}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="group block p-4 rounded-[20px] transition-all hover:bg-white/5 active:scale-[0.98]"
-                style={{
-                  background: isHero ? 'rgba(255,255,255,0.04)' : 'transparent',
-                  border: isHero ? '1px solid rgba(255,255,255,0.05)' : '1px solid transparent',
-                  borderTop: !isHero && index !== 0 ? '1px solid rgba(255,255,255,0.05)' : undefined,
-                  borderRadius: isHero ? '20px' : '0px'
-                }}
+                {...linkProps}
+                className={`group block p-4 transition-all hover:bg-white/5 ${hasUrl ? 'active:scale-[0.98] cursor-pointer' : ''} ${isHero ? 'rounded-[20px] border border-white/5 bg-white/[0.04]' : 'border-t border-white/5'}`}
               >
                 {/* Source & Time Metadata */}
                 <div className="flex items-center gap-2 mb-2 text-[11px] text-white/50 font-medium">
@@ -114,12 +111,12 @@ const NewsWidget = ({ data }) => {
                 )}
 
                 {/* Read More Link (Hero Only) */}
-                {isHero && (
+                {isHero && hasUrl && (
                   <div className="flex items-center gap-1 text-[12px] font-semibold" style={{ color: themeColor }}>
                     Read Full Story <ChevronRight className="w-3.5 h-3.5" />
                   </div>
                 )}
-              </a>
+              </Tag>
             );
           })}
         </div>

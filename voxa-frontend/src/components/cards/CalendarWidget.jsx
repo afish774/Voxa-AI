@@ -1,10 +1,11 @@
 import React from 'react';
 import { motion } from 'framer-motion';
-import { Calendar as CalendarIcon, Clock, MapPin, CheckCircle2 } from 'lucide-react';
+import { Calendar as CalendarIcon, Clock, CheckCircle2 } from 'lucide-react';
 
 const CalendarWidget = ({ data }) => {
-    const { mode, events, event, totalEvents, dateRange, error } = data || {};
-    const safeEvents = events || [];
+    const { mode, events, event, freeSlots, dateRange, error } = data || {};
+    const safeEvents = Array.isArray(events) ? events : [];
+    const safeFreeSlots = Array.isArray(freeSlots) ? freeSlots : [];
 
     if (error) {
         return (
@@ -18,7 +19,10 @@ const CalendarWidget = ({ data }) => {
 
     const formatTime = (isoString) => {
         if (!isoString) return '';
-        return new Date(isoString).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true });
+        if (/^\d{4}-\d{2}-\d{2}$/.test(isoString)) return 'All day';
+        const d = new Date(isoString);
+        if (Number.isNaN(d.getTime())) return '';
+        return d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true });
     };
 
     return (
@@ -77,6 +81,18 @@ const CalendarWidget = ({ data }) => {
                                     </div>
                                 </div>
                             ))
+                        )}
+                        {safeFreeSlots.length > 0 && (
+                            <div className="mt-2 pt-3 border-t border-white/10">
+                                <p className="text-[11px] font-bold uppercase tracking-wider text-[#30D158] mb-2">Open Slots</p>
+                                <div className="flex flex-wrap gap-2">
+                                    {safeFreeSlots.map((slot, idx) => (
+                                        <span key={idx} className="text-[12px] px-2.5 py-1 rounded-full bg-[#30D158]/15 text-[#30D158] font-medium">
+                                            {slot.start} – {slot.end}
+                                        </span>
+                                    ))}
+                                </div>
+                            </div>
                         )}
                     </div>
                 )}

@@ -1,10 +1,10 @@
 import React from 'react';
 import { motion } from 'framer-motion';
-import { MapPin, Star, Clock, Navigation } from 'lucide-react';
+import { MapPin, Star, Navigation } from 'lucide-react';
 
 const PlacesWidget = ({ data }) => {
-    const { query, location, places, totalFound, error } = data || {};
-    const safePlaces = places || [];
+    const { query, location, places, error } = data || {};
+    const safePlaces = Array.isArray(places) ? places : [];
 
     if (error || safePlaces.length === 0) {
         return (
@@ -57,17 +57,17 @@ const PlacesWidget = ({ data }) => {
                             <p className="text-[12px] text-[#EBEBF5] opacity-60 truncate mb-2">{place.address}</p>
 
                             <div className="flex items-center gap-3 text-[11px] font-medium">
-                                {place.isOpen !== null && (
+                                {typeof place.isOpen === 'boolean' && (
                                     <span className={place.isOpen ? 'text-[#30D158]' : 'text-[#FF453A]'}>
                                         {place.isOpen ? 'Open Now' : 'Closed'}
                                     </span>
                                 )}
-                                {place.priceLevel && (
+                                {place.priceLevel > 0 && (
                                     <span className="text-[#EBEBF5] opacity-40">
-                                        {Array(place.priceLevel).fill('$').join('')}
+                                        {'$'.repeat(Math.min(4, Math.max(0, Math.floor(Number(place.priceLevel) || 0))))}
                                     </span>
                                 )}
-                                <a href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(place.name + ' ' + place.address)}`}
+                                <a href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent([place.name, place.address].filter(Boolean).join(' '))}`}
                                     target="_blank" rel="noopener noreferrer"
                                     className="ml-auto flex items-center gap-1 text-[#0A84FF] hover:opacity-80">
                                     <Navigation className="w-3 h-3" /> Directions

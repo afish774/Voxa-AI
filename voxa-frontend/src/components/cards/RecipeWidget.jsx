@@ -2,14 +2,6 @@ import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { ChefHat, PlayCircle, ExternalLink, ChevronDown, Globe, Utensils, AlertTriangle, Sparkles } from 'lucide-react';
 
-// ============================================================================
-// 🍳 RecipeWidget — Apple Premium Culinary Card
-// ============================================================================
-// Design DNA: iOS 17 Apple News+ / Cupertino Glassmorphism
-// Features: Cinematic edge-to-edge thumbnail with gradient blend, 32px 
-// backdrop blur, elegant typography, and frosted nested panels for ingredients.
-// ============================================================================
-
 const RecipeWidget = ({ data }) => {
   const {
     name = 'Recipe', category, area, thumbnail, ingredients,
@@ -21,6 +13,16 @@ const RecipeWidget = ({ data }) => {
 
   const [isExpanded, setIsExpanded] = useState(false);
   const [imageLoaded, setImageLoaded] = useState(false);
+  const [imageError, setImageError] = useState(false);
+  const resetKey = `${thumbnail || ''}|${name}`;
+  const [prevKey, setPrevKey] = useState(resetKey);
+
+  if (prevKey !== resetKey) {
+    setPrevKey(resetKey);
+    setImageLoaded(false);
+    setImageError(false);
+    setIsExpanded(false);
+  }
 
   // ─── Error State ───
   if (error) {
@@ -59,7 +61,7 @@ const RecipeWidget = ({ data }) => {
 
         {/* Loading Skeleton */}
         <AnimatePresence>
-          {!imageLoaded && (
+          {thumbnail && !imageLoaded && !imageError && (
             <motion.div
               exit={{ opacity: 0 }}
               className="absolute inset-0 flex items-center justify-center"
@@ -69,11 +71,12 @@ const RecipeWidget = ({ data }) => {
           )}
         </AnimatePresence>
 
-        {thumbnail && (
+        {thumbnail && !imageError && (
           <img
             src={thumbnail}
             alt={name}
             onLoad={() => setImageLoaded(true)}
+            onError={() => { setImageError(true); setImageLoaded(true); }}
             className={`absolute inset-0 w-full h-full object-cover transition-opacity duration-1000 ease-out
               ${imageLoaded ? 'opacity-100' : 'opacity-0'}`}
           />
@@ -131,7 +134,7 @@ const RecipeWidget = ({ data }) => {
           <div className="relative mb-6">
             <h3 className="text-[15px] font-semibold text-white tracking-tight mb-2">Instructions</h3>
             <motion.div
-              animate={{ height: isExpanded ? 'auto' : '65px' }}
+              animate={{ height: (isExpanded || safeInstructions.length <= 150) ? 'auto' : '65px' }}
               transition={{ duration: 0.5, ease: [0.23, 1, 0.32, 1] }}
               className="overflow-hidden"
             >
