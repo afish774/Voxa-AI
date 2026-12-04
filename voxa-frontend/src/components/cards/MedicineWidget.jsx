@@ -164,6 +164,19 @@ const MedicineWidget = ({ data }) => {
             </div>
           )}
 
+          {/* Drug Interactions */}
+          {interactions && (
+            <div className="p-4 rounded-[20px]" style={{ background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.04)' }}>
+              <div className="flex items-center gap-2 mb-1.5">
+                <ShieldAlert className="w-4 h-4 text-[#FF9F0A]" />
+                <span className="text-[12px] font-semibold text-white/60 tracking-tight">Drug Interactions</span>
+              </div>
+              <p className="text-[13px] text-white/80 font-medium leading-relaxed line-clamp-3">
+                {interactions}
+              </p>
+            </div>
+          )}
+
         </div>
 
         {/* ─── Footer: Manufacturer & Disclaimer ─── */}

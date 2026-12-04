@@ -1,44 +1,51 @@
-import React, { useState, useEffect } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
+
+const API_BASE_URL = import.meta.env.VITE_API_URL || 'https://voxa-ai-zh5o.onrender.com';
 
 export default function MemoryDashboard({ userToken }) {
     const [memories, setMemories] = useState([]);
     const [isOpen, setIsOpen] = useState(false);
     const [loading, setLoading] = useState(false);
 
-    const fetchMemories = async () => {
+    const fetchMemories = useCallback(async (signal) => {
         setLoading(true);
         try {
-            const response = await fetch('https://voxa-ai-zh5o.onrender.com/api/memory', {
-                headers: { 'Authorization': `Bearer ${userToken}` }
+            const response = await fetch(`${API_BASE_URL}/api/memory`, {
+                headers: { 'Authorization': `Bearer ${userToken}` },
+                signal,
             });
+            if (!response.ok) throw new Error(`HTTP ${response.status}`);
             const data = await response.json();
-            // 🛠️ SURGICAL FIX: Guard against non-array API responses to prevent .map() crash
             setMemories(Array.isArray(data) ? data : []);
         } catch (error) {
-            console.error("Failed to load memories", error);
+            if (error.name !== 'AbortError') console.error("Failed to load memories", error);
+        } finally {
+            if (!signal?.aborted) setLoading(false);
         }
-        setLoading(false);
-    };
+    }, [userToken]);
 
     const deleteMemory = async (id) => {
-        // Optimistic UI update: remove it from the screen instantly for a snappy feel
-        setMemories(memories.filter(m => m._id !== id));
+        setMemories(prev => prev.filter(m => m._id !== id));
 
         try {
-            await fetch(`https://voxa-ai-zh5o.onrender.com/api/memory/${id}`, {
+            const res = await fetch(`${API_BASE_URL}/api/memory/${id}`, {
                 method: 'DELETE',
                 headers: { 'Authorization': `Bearer ${userToken}` }
             });
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
         } catch (error) {
             console.error("Failed to delete memory", error);
-            fetchMemories(); // Re-fetch if the delete failed
+            fetchMemories();
         }
     };
 
     // Load memories when the panel is opened
     useEffect(() => {
-        if (isOpen) fetchMemories();
-    }, [isOpen]);
+        if (!isOpen) return;
+        const controller = new AbortController();
+        fetchMemories(controller.signal);
+        return () => controller.abort();
+    }, [isOpen, fetchMemories]);
 
     return (
         <div className="fixed top-4 right-4 z-50">

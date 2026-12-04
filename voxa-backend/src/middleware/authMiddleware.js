@@ -1,5 +1,11 @@
 import jwt from 'jsonwebtoken';
+import { LRUCache } from 'lru-cache';
 import User from '../models/User.js';
+
+const userAuthCache = new LRUCache({
+    max: 500,
+    ttl: 60 * 1000,
+});
 
 // ============================================================================
 // 🛡️ AUTH MIDDLEWARE — protect()
@@ -18,10 +24,16 @@ export const protect = async (req, res, next) => {
             // 🛠️ SURGICAL FIX: [V-02] Removed 'fallback_secret' — JWT_SECRET is
             // boot-validated in authRoutes.js so if we reach this line it is set.
             const decoded = jwt.verify(token, process.env.JWT_SECRET);
+            const userIdKey = String(decoded.id);
 
-            // Resolve the user document from the decoded MongoDB ObjectId.
-            // Password hash is excluded via .select('-password').
-            req.user = await User.findById(decoded.id).select('-password');
+            let userDoc = userAuthCache.get(userIdKey);
+            if (!userDoc) {
+                userDoc = await User.findById(userIdKey).select('_id name email').lean();
+                if (userDoc) {
+                    userAuthCache.set(userIdKey, userDoc);
+                }
+            }
+            req.user = userDoc;
 
             // 🛠️ AUDIT FIX: [SEC-03] — Null-guard for deleted accounts
             //

@@ -1,18 +1,33 @@
-import React, { useMemo, useState } from 'react';
+import React, { useId, useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
-import { Hexagon, TrendingUp, TrendingDown } from 'lucide-react';
+import { Hexagon, TrendingUp, TrendingDown, AlertTriangle } from 'lucide-react';
 
-// ============================================================================
-// 🪙 CryptoCard — Apple Premium Live Market Widget
-// ============================================================================
-// Design DNA: iOS 17 Wallet / Cupertino Glassmorphism
-// Features: 32px backdrop blur, adaptive performance glow, tabular numerals,
-// and an organic, zero-clip animated SVG sparkline.
-// ============================================================================
+const COIN_TO_SYMBOL = {
+  bitcoin: 'btc', btc: 'btc',
+  ethereum: 'eth', eth: 'eth',
+  solana: 'sol', sol: 'sol',
+  dogecoin: 'doge', doge: 'doge',
+  cardano: 'ada', ada: 'ada',
+  ripple: 'xrp', xrp: 'xrp',
+  'binance coin': 'bnb', bnb: 'bnb',
+  polygon: 'matic', matic: 'matic',
+  litecoin: 'ltc', ltc: 'ltc',
+  avalanche: 'avax', avax: 'avax',
+  polkadot: 'dot', dot: 'dot',
+  chainlink: 'link', link: 'link',
+  'shiba inu': 'shib', shib: 'shib',
+  toncoin: 'ton', ton: 'ton',
+  tron: 'trx', trx: 'trx',
+};
 
 const CryptoCard = ({ coin, symbol, price, change, sparklineData }) => {
-  const numericPrice = typeof price === 'number' ? price : parseFloat(price) || 0;
-  const numericChange = typeof change === 'number' ? change : parseFloat(change) || 0;
+  const gradId = useId();
+  const parsedPrice = typeof price === 'number' ? price : parseFloat(price);
+  const parsedChange = typeof change === 'number' ? change : parseFloat(change);
+  const hasPriceError = !Number.isFinite(parsedPrice);
+
+  const numericPrice = hasPriceError ? 0 : parsedPrice;
+  const numericChange = Number.isFinite(parsedChange) ? parsedChange : 0;
   const isPositive = numericChange >= 0;
 
   // iOS System Colors
@@ -26,12 +41,22 @@ const CryptoCard = ({ coin, symbol, price, change, sparklineData }) => {
   });
 
   // ─── Logo Fallback Engine ───
-  const safeSymbol = symbol ? symbol.toLowerCase() : '';
-  const logoUrls = [
-    `https://raw.githubusercontent.com/spothq/cryptocurrency-icons/master/svg/color/${safeSymbol}.svg`,
-    `https://assets.coincap.io/assets/icons/${safeSymbol}@2x.png`
-  ];
+  const resolvedSymbol = (symbol || COIN_TO_SYMBOL[(coin || '').toLowerCase().trim()] || '').toLowerCase();
+  const logoUrls = useMemo(() => (
+    resolvedSymbol
+      ? [
+          `https://raw.githubusercontent.com/spothq/cryptocurrency-icons/master/svg/color/${resolvedSymbol}.svg`,
+          `https://assets.coincap.io/assets/icons/${resolvedSymbol}@2x.png`,
+        ]
+      : []
+  ), [resolvedSymbol]);
   const [logoIndex, setLogoIndex] = useState(0);
+  const [prevSymbol, setPrevSymbol] = useState(resolvedSymbol);
+
+  if (prevSymbol !== resolvedSymbol) {
+    setPrevSymbol(resolvedSymbol);
+    setLogoIndex(0);
+  }
 
   // ─── Sparkline Engine (Organic Market Curve) ───
   const SVG_W = 400;
@@ -44,7 +69,6 @@ const CryptoCard = ({ coin, symbol, price, change, sparklineData }) => {
     const minP = Math.min(...sparklineData);
     const range = maxP - minP || 1;
 
-    // Add vertical padding so the stroke doesn't clip
     const PADDING_Y = 12;
     const usableH = SVG_H - PADDING_Y * 2;
 
@@ -67,6 +91,23 @@ const CryptoCard = ({ coin, symbol, price, change, sparklineData }) => {
 
     return { organicPath: path, endPoint: points[points.length - 1], endPrice: points[points.length - 1].val };
   }, [sparklineData]);
+
+  if (hasPriceError) {
+    return (
+      <motion.div initial={{ opacity: 0, y: 15 }} animate={{ opacity: 1, y: 0 }}
+        className="w-full max-w-[420px] rounded-[24px] sm:rounded-[28px] p-5 mt-5"
+        style={{ background: 'rgba(28, 28, 30, 0.8)', border: '1px solid rgba(255,69,58,0.2)' }}>
+        <div className="flex items-center gap-2">
+          <AlertTriangle className="w-4 h-4 text-[#FF453A] shrink-0" />
+          <span className="text-[13px] text-[#FF453A] font-medium tracking-tight break-words">
+            {coin ? `${coin}: ${price || 'Data unavailable'}` : 'Crypto price unavailable right now.'}
+          </span>
+        </div>
+      </motion.div>
+    );
+  }
+
+  const showImg = logoIndex < logoUrls.length;
 
   return (
     <motion.div
@@ -95,22 +136,26 @@ const CryptoCard = ({ coin, symbol, price, change, sparklineData }) => {
             background: 'linear-gradient(135deg, rgba(255,255,255,0.1), rgba(255,255,255,0.02))',
             border: '1px solid rgba(255,255,255,0.1)'
           }}>
-            <img
-              src={logoUrls[logoIndex]}
-              alt={symbol}
-              className="w-7 h-7 object-contain drop-shadow-md"
-              onError={() => logoIndex < logoUrls.length - 1 && setLogoIndex(prev => prev + 1)}
-              style={{ display: logoIndex < logoUrls.length ? 'block' : 'none' }}
-            />
-            {logoIndex >= logoUrls.length && <Hexagon className="w-6 h-6 text-white/50" />}
+            {showImg ? (
+              <img
+                src={logoUrls[logoIndex]}
+                alt={resolvedSymbol || coin}
+                className="w-7 h-7 object-contain drop-shadow-md"
+                onError={() => setLogoIndex(prev => prev + 1)}
+              />
+            ) : (
+              <Hexagon className="w-6 h-6 text-white/50" />
+            )}
           </div>
           <div className="min-w-0">
             <h2 className="text-[20px] sm:text-[22px] font-bold text-white tracking-tight leading-none truncate capitalize">
               {coin}
             </h2>
-            <p className="text-[12px] sm:text-[13px] text-white/50 font-bold uppercase tracking-wider mt-1">
-              {symbol}
-            </p>
+            {resolvedSymbol && (
+              <p className="text-[12px] sm:text-[13px] text-white/50 font-bold uppercase tracking-wider mt-1">
+                {resolvedSymbol}
+              </p>
+            )}
           </div>
         </div>
 
@@ -138,14 +183,14 @@ const CryptoCard = ({ coin, symbol, price, change, sparklineData }) => {
         <div className="relative w-full h-[140px] mt-2 pb-4">
           <svg viewBox={`0 0 ${SVG_W} ${SVG_H}`} preserveAspectRatio="none" className="w-full h-full drop-shadow-[0_8px_12px_rgba(0,0,0,0.5)]">
             <defs>
-              <linearGradient id={`gradient-${symbol}`} x1="0" y1="0" x2="0" y2="1">
+              <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
                 <stop offset="0%" stopColor={themeColor} stopOpacity="0.4" />
                 <stop offset="100%" stopColor={themeColor} stopOpacity="0.0" />
               </linearGradient>
             </defs>
             <motion.path
               d={`${sparkline.organicPath} L ${SVG_W},${SVG_H} L 0,${SVG_H} Z`}
-              fill={`url(#gradient-${symbol})`}
+              fill={`url(#${gradId})`}
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               transition={{ delay: 0.3, duration: 1 }}

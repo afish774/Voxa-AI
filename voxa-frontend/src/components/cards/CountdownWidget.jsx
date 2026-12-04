@@ -89,7 +89,7 @@ const CountdownWidget = ({ data }) => {
         {/* ─── Primary Metric: Total Days ─── */}
         <div className="flex items-baseline gap-2 mb-6">
           <span className="text-[52px] sm:text-[64px] font-bold text-white tracking-tighter leading-none tabular-nums drop-shadow-md">
-            {totalDays.toLocaleString()}
+            {(Number(totalDays) || 0).toLocaleString()}
           </span>
           <span className="text-[16px] sm:text-[18px] font-semibold" style={{ color: themeColor }}>
             Days {isPast ? 'Ago' : 'Left'}
@@ -101,7 +101,7 @@ const CountdownWidget = ({ data }) => {
           <div className="flex flex-col p-3 rounded-[16px]" style={{ background: 'rgba(255,255,255,0.03)' }}>
             <span className="text-[10px] text-white/40 font-semibold uppercase tracking-wider mb-1">Hours</span>
             <span className="text-[15px] font-semibold text-white/90 tabular-nums leading-tight">
-              {totalHours.toLocaleString()}
+              {(Number(totalHours) || 0).toLocaleString()}
             </span>
           </div>
           <div className="flex flex-col p-3 rounded-[16px]" style={{ background: 'rgba(255,255,255,0.03)' }}>

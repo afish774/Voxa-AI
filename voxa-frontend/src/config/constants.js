@@ -25,18 +25,18 @@ export const PHASE_CONFIG = {
 
 export const THEMES = {
     dark: {
-        bg: "#05050a", bgSecondary: "rgba(255,255,255,0.08)", navBg: "rgba(18,18,24,0.75)", navBorder: "rgba(255,255,255,0.12)",
-        text: "#ffffff", textMuted: "rgba(255,255,255,0.55)", textFaint: "rgba(255,255,255,0.3)",
-        inputBg: "rgba(255,255,255,0.04)", inputBorder: "rgba(255,255,255,0.15)", dropdownBg: "rgba(18,18,24,0.96)",
-        dropdownBorder: "rgba(255,255,255,0.15)", dropdownHover: "rgba(255,255,255,0.08)", buttonBg: "rgba(255,255,255,0.05)",
-        buttonBorder: "rgba(255,255,255,0.12)", radialGlow: "rgba(80,20,120,0.18)", danger: "#f43f5e",
+        bg: "#05050a", bgSecondary: "rgba(255,255,255,0.10)", navBg: "rgba(24,24,36,0.52)", navBorder: "rgba(255,255,255,0.18)",
+        text: "#ffffff", textMuted: "rgba(255,255,255,0.62)", textFaint: "rgba(255,255,255,0.34)",
+        inputBg: "rgba(255,255,255,0.06)", inputBorder: "rgba(255,255,255,0.18)", dropdownBg: "rgba(24,24,36,0.68)",
+        dropdownBorder: "rgba(255,255,255,0.18)", dropdownHover: "rgba(255,255,255,0.09)", buttonBg: "rgba(255,255,255,0.06)",
+        buttonBorder: "rgba(255,255,255,0.16)", radialGlow: "rgba(80,20,120,0.18)", danger: "#f43f5e",
     },
     light: {
-        bg: "#f4f4f6", bgSecondary: "rgba(0,0,0,0.04)", navBg: "rgba(248,248,252,0.85)", navBorder: "rgba(0,0,0,0.08)",
-        text: "#111111", textMuted: "rgba(17,17,17,0.65)", textFaint: "rgba(17,17,17,0.35)",
-        inputBg: "rgba(0,0,0,0.03)", inputBorder: "rgba(0,0,0,0.15)", dropdownBg: "rgba(250,250,252,0.98)",
-        dropdownBorder: "rgba(0,0,0,0.12)", dropdownHover: "rgba(0,0,0,0.06)", buttonBg: "rgba(0,0,0,0.03)",
-        buttonBorder: "rgba(0,0,0,0.08)", radialGlow: "rgba(130,70,190,0.08)", danger: "#e11d48",
+        bg: "#f4f4f6", bgSecondary: "rgba(255,255,255,0.72)", navBg: "rgba(255,255,255,0.56)", navBorder: "rgba(255,255,255,0.78)",
+        text: "#111111", textMuted: "rgba(17,17,17,0.65)", textFaint: "rgba(17,17,17,0.38)",
+        inputBg: "rgba(255,255,255,0.48)", inputBorder: "rgba(255,255,255,0.72)", dropdownBg: "rgba(255,255,255,0.74)",
+        dropdownBorder: "rgba(255,255,255,0.76)", dropdownHover: "rgba(15,23,42,0.05)", buttonBg: "rgba(255,255,255,0.52)",
+        buttonBorder: "rgba(255,255,255,0.75)", radialGlow: "rgba(130,70,190,0.08)", danger: "#e11d48",
     },
 };
 

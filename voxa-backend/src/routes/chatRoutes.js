@@ -91,6 +91,9 @@ const chatLimiter = rateLimit({
 const validateImage = (base64Image) => {
     // No image provided — perfectly valid, continue to text-only path
     if (!base64Image) return { valid: true };
+    if (typeof base64Image !== 'string') {
+        return { valid: false, reason: 'Invalid image payload.' };
+    }
 
     // Stage 1: Verify it is a well-formed data URI with an image MIME type
     const mimeMatch = base64Image.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,/);
@@ -132,6 +135,7 @@ const validateImage = (base64Image) => {
 router.get('/history', protect, async (req, res) => {
     try {
         const history = await Message.find({ user: req.user._id })
+            .select('role text timestamp')
             .sort({ timestamp: -1 })
             .limit(50)
             .lean();
@@ -157,17 +161,21 @@ router.post('/', protect, chatLimiter, async (req, res) => {
         'Content-Type': 'text/event-stream',
         'Cache-Control': 'no-cache',
         'Connection': 'keep-alive',
+        'X-Accel-Buffering': 'no',
     });
 
-    // 🛠️ SURGICAL FIX: [V-ORIG] Track client disconnect to prevent
-    // ERR_STREAM_WRITE_AFTER_END on long-running AI calls
+    // Track actual client disconnect on response stream (req 'close' fires when body finishes)
     let clientDisconnected = false;
-    req.on('close', () => {
-        clientDisconnected = true;
+    res.on('close', () => {
+        if (!res.writableEnded) clientDisconnected = true;
     });
+
+    const safeEnd = () => {
+        if (!res.writableEnded) res.end();
+    };
 
     const sendStreamEvent = (type, payload) => {
-        if (clientDisconnected) return; // Guard all writes to closed stream
+        if (clientDisconnected || res.writableEnded) return; // Guard all writes to closed stream
         try {
             res.write(`data: ${JSON.stringify({ type, ...payload })}\n\n`);
         } catch (e) {
@@ -176,11 +184,16 @@ router.post('/', protect, chatLimiter, async (req, res) => {
     };
 
     try {
-        const { prompt, image, voice, mood } = req.body;
+        const { prompt, image, voice, mood } = req.body || {};
+
+        if (prompt !== undefined && prompt !== null && typeof prompt !== 'string') {
+            sendStreamEvent('error', { text: 'Invalid prompt format' });
+            return safeEnd();
+        }
 
         if (!prompt && !image) {
             sendStreamEvent('error', { text: 'Prompt or image is required' });
-            return res.end();
+            return safeEnd();
         }
 
         // ── 🛠️ AUDIT FIX: [ERR-03] — Validate image before touching the AI pipeline
@@ -192,21 +205,23 @@ router.post('/', protect, chatLimiter, async (req, res) => {
                 `🖼️ [Chat] Image validation failed for user [${req.user.name}]: ${imageValidation.reason}`
             );
             sendStreamEvent('error', { text: imageValidation.reason });
-            return res.end();
+            return safeEnd();
         }
 
         const logPrompt = prompt || '[Image Uploaded]';
+        const userMsgTimestamp = new Date();
         console.log(
             `🗣️ User [${req.user.name}] said: "${logPrompt}" (Mood: ${mood || 'neutral'})`
         );
 
-        // 🚀 FIXED: Isolated database saving so a DB error doesn't crash the AI stream
-        try {
-            await Message.create({ user: req.user._id, role: 'user', text: logPrompt });
-            console.log(`✅ User Query Successfully Saved to DB`);
-        } catch (dbErr) {
-            console.error(`❌ Failed to save User Query:`, dbErr);
-        }
+        const persistMessages = (messagesToSave) =>
+            Promise.all(
+                messagesToSave.map((msg) =>
+                    Message.create(msg).catch((dbErr) => {
+                        console.error(`❌ Failed to save ${msg.role} message:`, dbErr);
+                    })
+                )
+            );
 
         // ── System command fast-path (local commands bypass the AI entirely) ──
         // 🚀 DEPLOYMENT FIX: Safely bypass local command execution in production cloud environments
@@ -215,28 +230,19 @@ router.post('/', protect, chatLimiter, async (req, res) => {
             if (commandResponse) {
                 sendStreamEvent('text', { text: commandResponse });
 
-                const audio = await generateSpeech(commandResponse, voice || 'female');
+                const [audio] = await Promise.all([
+                    generateSpeech(commandResponse, voice || 'female'),
+                    persistMessages([
+                        { user: req.user._id, role: 'user', text: logPrompt, timestamp: userMsgTimestamp },
+                        { user: req.user._id, role: 'ai', text: commandResponse, timestamp: new Date() },
+                    ]),
+                ]);
 
-                // 🛠️ AUDIT FIX: [ERR-01] — Only emit audio event if TTS succeeded.
-                // generateSpeech() returns null on Google TTS failure. Sending
-                // { audio: null } downstream causes the frontend's audio player to
-                // set src="data:audio/mpeg;base64,null" — an invalid src string that
-                // throws a MediaError and swallows the voice-continuation callback.
                 if (audio) {
                     sendStreamEvent('audio', { audio });
                 }
 
-                try {
-                    await Message.create({
-                        user: req.user._id,
-                        role: 'ai',
-                        text: commandResponse,
-                    });
-                } catch (e) {
-                    /* non-fatal — history save failure doesn't break the response */
-                }
-
-                return res.end();
+                return safeEnd();
             }
         }
 
@@ -253,27 +259,23 @@ router.post('/', protect, chatLimiter, async (req, res) => {
         );
 
         if (aiResponse.error) {
+            await persistMessages([
+                { user: req.user._id, role: 'user', text: logPrompt, timestamp: userMsgTimestamp },
+            ]);
             sendStreamEvent('error', { text: aiResponse.text });
-            return res.end();
+            return safeEnd();
         }
 
-        // ⚡ INSTANT TEXT + CARD DELIVERY — audio is generated asynchronously below
+        // ⚡ INSTANT TEXT + CARD DELIVERY — audio and DB persistence run in parallel below
         sendStreamEvent('text', { text: aiResponse.text, card: aiResponse.card });
 
-        // Save AI response to chat history (non-fatal if it fails)
-        try {
-            await Message.create({
-                user: req.user._id,
-                role: 'ai',
-                text: aiResponse.text,
-            });
-            console.log(`✅ AI Response Successfully Saved to DB`);
-        } catch (dbErr) {
-            console.error(`❌ Failed to save AI Response:`, dbErr);
-        }
-
-        // ── TTS synthesis (runs after text is already delivered to client) ───
-        const base64Audio = await generateSpeech(aiResponse.text, voice || 'female');
+        const [base64Audio] = await Promise.all([
+            generateSpeech(aiResponse.text, voice || 'female'),
+            persistMessages([
+                { user: req.user._id, role: 'user', text: logPrompt, timestamp: userMsgTimestamp },
+                { user: req.user._id, role: 'ai', text: aiResponse.text, timestamp: new Date() },
+            ]),
+        ]);
 
         // 🛠️ AUDIT FIX: [ERR-01] — Null audio guard
         //
@@ -302,11 +304,11 @@ router.post('/', protect, chatLimiter, async (req, res) => {
             );
         }
 
-        res.end();
+        safeEnd();
     } catch (error) {
         console.error('❌ Route Error:', error);
         sendStreamEvent('error', { text: 'Failed to process request' });
-        res.end();
+        safeEnd();
     }
 });
 

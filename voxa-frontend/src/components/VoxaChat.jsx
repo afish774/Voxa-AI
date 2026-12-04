@@ -389,17 +389,30 @@ function QuerySlider({ theme }) {
 }
 
 function TypingText({ text, speed = 38, onDone }) {
-    const [shown, setShown] = useState(""); const [idx, setIdx] = useState(0); const timeoutsRef = useRef([]);
-    useEffect(() => { setShown(""); setIdx(0); }, [text]);
+    const [shown, setShown] = useState("");
+    const [isDone, setIsDone] = useState(false);
+    const timeoutRef = useRef(null);
+    const onDoneRef = useRef(onDone);
+    useEffect(() => { onDoneRef.current = onDone; });
     useEffect(() => {
-        if (idx >= text.length) { onDone?.(); return; }
-        const ms = text[idx] === " " ? speed * 1.3 : speed;
-        const t = setTimeout(() => { setShown(p => p + text[idx]); setIdx(p => p + 1); }, ms);
-        timeoutsRef.current.push(t); return () => clearTimeout(t);
-    }, [idx, text, speed, onDone]);
-    useEffect(() => { return () => timeoutsRef.current.forEach(clearTimeout); }, [])
+        if (timeoutRef.current) clearTimeout(timeoutRef.current);
+        if (!text) { onDoneRef.current?.(); return; }
+        let i = 0;
+        let cancelled = false;
+        const step = () => {
+            if (cancelled) return;
+            if (i >= text.length) { setIsDone(true); onDoneRef.current?.(); return; }
+            const ch = text[i];
+            i += 1;
+            setShown(text.slice(0, i));
+            setIsDone(false);
+            timeoutRef.current = setTimeout(step, ch === " " ? speed * 1.3 : speed);
+        };
+        timeoutRef.current = setTimeout(step, 0);
+        return () => { cancelled = true; if (timeoutRef.current) clearTimeout(timeoutRef.current); };
+    }, [text, speed]);
     return (
-        <>{shown}{idx < text.length && <span style={{ display: "inline-block", width: 2, height: "0.85em", background: "rgba(255,255,255,0.75)", marginLeft: 3, verticalAlign: "middle", animation: "blinkCursor 0.85s step-end infinite" }} />}</>
+        <>{shown}{Boolean(text) && !isDone && <span style={{ display: "inline-block", width: 2, height: "0.85em", background: "rgba(255,255,255,0.75)", marginLeft: 3, verticalAlign: "middle", animation: "blinkCursor 0.85s step-end infinite" }} />}</>
     );
 }
 
@@ -491,7 +504,7 @@ function ProfileScreen({ theme, user, userName, setUserName }) {
 }
 
 // 🚀 ADDED 'user' PROP FOR AUTHORIZATION
-function HistoryScreen({ theme, user, onClose }) {
+function HistoryScreen({ theme, user }) {
     const [history, setHistory] = useState([]);
     const [loading, setLoading] = useState(true);
 
@@ -665,13 +678,12 @@ function Navbar({ theme, isDark, onToggleTheme, ribbonSplit, isAppMuted, isCamer
     const settingsRef = useRef(null);
 
     const isExpanded = !ribbonSplit && !isCameraMode;
+    const isSettingsOpen = settingsOpen && !isAppMuted && isExpanded;
 
     useEffect(() => {
         const handler = (e) => { if (settingsRef.current && !settingsRef.current.contains(e.target)) setSettingsOpen(false); };
         document.addEventListener("mousedown", handler); return () => document.removeEventListener("mousedown", handler);
     }, []);
-
-    useEffect(() => { if (isAppMuted) { setSettingsOpen(false); setHoveredTab(null); } }, [isAppMuted]);
 
     const navBtnStyle = (isActive) => ({
         position: "relative", background: "none", border: "none", cursor: "pointer",
@@ -687,7 +699,7 @@ function Navbar({ theme, isDark, onToggleTheme, ribbonSplit, isAppMuted, isCamer
                 initial={false}
                 animate={{ width: isExpanded ? "auto" : 44, background: isAppMuted ? "rgba(0,0,0,0.6)" : theme.navBg, borderColor: isAppMuted ? "rgba(255,255,255,0.15)" : theme.navBorder }}
                 transition={{ duration: 0.5, ease: [0.16, 1, 0.3, 1] }}
-                style={{ height: 44, borderRadius: 22, display: "flex", alignItems: "center", pointerEvents: isAppMuted ? "none" : "auto", backdropFilter: "blur(44px)", WebkitBackdropFilter: "blur(44px)", boxShadow: "0 12px 32px rgba(0,0,0,0.15)", borderStyle: "solid", borderWidth: 1, overflow: settingsOpen ? "visible" : "hidden" }}
+                style={{ height: 44, borderRadius: 22, display: "flex", alignItems: "center", pointerEvents: isAppMuted ? "none" : "auto", backdropFilter: "blur(44px)", WebkitBackdropFilter: "blur(44px)", boxShadow: "0 12px 32px rgba(0,0,0,0.15)", borderStyle: "solid", borderWidth: 1, overflow: isSettingsOpen ? "visible" : "hidden" }}
             >
                 <div style={{ display: "flex", alignItems: "center", width: "max-content", padding: "0 8px" }}>
                     <div style={{ width: 28, height: 28, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}><VoxaLogo /></div>
@@ -714,12 +726,12 @@ function Navbar({ theme, isDark, onToggleTheme, ribbonSplit, isAppMuted, isCamer
 
                             <div ref={settingsRef} style={{ position: "relative" }}>
                                 {hoveredTab === "settings" && <NavPill theme={theme} />}
-                                <button style={navBtnStyle(settingsOpen || hoveredTab === "settings")} onClick={() => setSettingsOpen(!settingsOpen)} onMouseEnter={() => setHoveredTab("settings")}>
+                                <button style={navBtnStyle(isSettingsOpen || hoveredTab === "settings")} onClick={() => setSettingsOpen(prev => !prev)} onMouseEnter={() => setHoveredTab("settings")}>
                                     Settings ▾
                                 </button>
                                 <AnimatePresence>
                                     {/* 🚀 PASS 'onLogout' TO DROPDOWN */}
-                                    {settingsOpen && <SettingsDropdown theme={theme} isDark={isDark} onToggleTheme={onToggleTheme} onClose={() => setSettingsOpen(false)} onOpenModal={onOpenModal} onLogout={onLogout} />}
+                                    {isSettingsOpen && <SettingsDropdown theme={theme} isDark={isDark} onToggleTheme={onToggleTheme} onClose={() => setSettingsOpen(false)} onOpenModal={onOpenModal} onLogout={onLogout} />}
                                 </AnimatePresence>
                             </div>
 
@@ -783,7 +795,10 @@ export default function VoiceAssistant({ user, onLogout }) {
         });
     };
 
-    useEffect(() => { return () => timeoutsRef.current.forEach(clearTimeout); }, []);
+    useEffect(() => {
+        const timers = timeoutsRef.current;
+        return () => timers.forEach(clearTimeout);
+    }, []);
     useEffect(() => { cameraModeRef.current = isCameraMode; }, [isCameraMode]);
 
     useEffect(() => {
@@ -854,7 +869,7 @@ export default function VoiceAssistant({ user, onLogout }) {
         }
     }, []);
 
-    const speakResponse = useCallback((text, isVoiceCall) => {
+    const speakResponse = useCallback((text) => {
         if (!('speechSynthesis' in window)) return;
         window.speechSynthesis.cancel();
         const cleanText = text.replace(/\*/g, '');
@@ -912,7 +927,7 @@ export default function VoiceAssistant({ user, onLogout }) {
                     ctx.drawImage(videoElement, 0, 0, canvas.width, canvas.height);
                     capturedImageData = canvas.toDataURL("image/jpeg", 0.5);
                 }
-            } catch (err) { }
+            } catch { /* ignore */ }
         }
 
         try {
@@ -960,7 +975,7 @@ export default function VoiceAssistant({ user, onLogout }) {
                 }
             }
 
-        } catch (error) {
+        } catch {
             setPhase(PHASES.RESPONDING);
             setCurrentResponse("Error: Backend is offline.");
             setTyping(true);
@@ -1166,13 +1181,13 @@ export default function VoiceAssistant({ user, onLogout }) {
                     </AnimatePresence>
 
                     <motion.div onMouseEnter={() => setIsDockHovered(true)} onMouseLeave={() => setIsDockHovered(false)} style={{ display: "flex", alignItems: "center", justifyContent: "center", position: "relative", height: "clamp(60px, 8vw, 80px)", width: "clamp(200px, 25vw, 240px)" }}>
-                        <motion.button onClick={() => { if (!busyRef.current) setShowInput(p => !p); }} animate={{ x: isDockExpanded ? -80 : 0, opacity: isDockExpanded ? 1 : 0, scale: isDockExpanded ? 1 : 0.5 }} transition={{ type: "spring", stiffness: 400, damping: 25 }} whileHover={{ scale: isDockExpanded ? 1.05 : 1, backgroundColor: theme.buttonBg }} whileTap={{ scale: 0.92 }} style={{ position: "absolute", zIndex: 5, width: "clamp(46px,5vw,56px)", height: "clamp(46px,5vw,56px)", borderRadius: "50%", border: `1px solid ${theme.buttonBorder}`, background: showInput ? theme.bgSecondary : theme.navBg, backdropFilter: "blur(20px)", WebkitBackdropFilter: "blur(20px)", cursor: busyRef.current ? "not-allowed" : "pointer", display: "flex", alignItems: "center", justifyContent: "center", outline: "none", pointerEvents: isDockExpanded ? "auto" : "none" }}>
+                        <motion.button onClick={() => { if (!busyRef.current) setShowInput(p => !p); }} animate={{ x: isDockExpanded ? -80 : 0, opacity: isDockExpanded ? 1 : 0, scale: isDockExpanded ? 1 : 0.5 }} transition={{ type: "spring", stiffness: 400, damping: 25 }} whileHover={{ scale: isDockExpanded ? 1.05 : 1, backgroundColor: theme.buttonBg }} whileTap={{ scale: 0.92 }} style={{ position: "absolute", zIndex: 5, width: "clamp(46px,5vw,56px)", height: "clamp(46px,5vw,56px)", borderRadius: "50%", border: `1px solid ${theme.buttonBorder}`, background: showInput ? theme.bgSecondary : theme.navBg, backdropFilter: "blur(20px)", WebkitBackdropFilter: "blur(20px)", cursor: phase === PHASES.PROCESSING ? "not-allowed" : "pointer", display: "flex", alignItems: "center", justifyContent: "center", outline: "none", pointerEvents: isDockExpanded ? "auto" : "none" }}>
                             <svg width="clamp(18px,2.2vw,22px)" height="clamp(18px,2.2vw,22px)" viewBox="0 0 24 24" fill="none" stroke={theme.text} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><rect x="2" y="4" width="20" height="16" rx="3" /><path d="M7 8h.01M11 8h.01M15 8h.01M7 12h.01M11 12h.01M15 12h.01M7 16h10" /></svg>
                         </motion.button>
                         <div style={{ position: "relative", zIndex: 10 }}>
                             <LiquidOrb onTap={handleMicTap} onCameraMode={() => setIsCameraMode(true)} phase={phase} theme={theme} isCameraMode={isCameraMode} isAppMuted={isAppMuted} />
                         </div>
-                        <motion.button onClick={() => { const btn = document.getElementById("hidden-mic-trigger"); if (btn) btn.click(); }} animate={{ x: isDockExpanded ? 80 : 0, opacity: isDockExpanded ? 1 : 0, scale: isDockExpanded ? 1 : 0.5 }} transition={{ type: "spring", stiffness: 400, damping: 25 }} whileHover={{ scale: isDockExpanded ? 1.05 : 1, backgroundColor: theme.buttonBg }} whileTap={{ scale: 0.92 }} style={{ position: "absolute", zIndex: 5, width: "clamp(46px,5vw,56px)", height: "clamp(46px,5vw,56px)", borderRadius: "50%", border: `1px solid ${theme.buttonBorder}`, background: theme.navBg, backdropFilter: "blur(20px)", WebkitBackdropFilter: "blur(20px)", cursor: busyRef.current ? "not-allowed" : "pointer", display: "flex", alignItems: "center", justifyContent: "center", outline: "none", pointerEvents: isDockExpanded ? "auto" : "none" }}>
+                        <motion.button onClick={() => { const btn = document.getElementById("hidden-mic-trigger"); if (btn) btn.click(); }} animate={{ x: isDockExpanded ? 80 : 0, opacity: isDockExpanded ? 1 : 0, scale: isDockExpanded ? 1 : 0.5 }} transition={{ type: "spring", stiffness: 400, damping: 25 }} whileHover={{ scale: isDockExpanded ? 1.05 : 1, backgroundColor: theme.buttonBg }} whileTap={{ scale: 0.92 }} style={{ position: "absolute", zIndex: 5, width: "clamp(46px,5vw,56px)", height: "clamp(46px,5vw,56px)", borderRadius: "50%", border: `1px solid ${theme.buttonBorder}`, background: theme.navBg, backdropFilter: "blur(20px)", WebkitBackdropFilter: "blur(20px)", cursor: phase === PHASES.PROCESSING ? "not-allowed" : "pointer", display: "flex", alignItems: "center", justifyContent: "center", outline: "none", pointerEvents: isDockExpanded ? "auto" : "none" }}>
                             <svg width="clamp(18px,2.2vw,22px)" height="clamp(18px,2.2vw,22px)" viewBox="0 0 24 24" fill="none" stroke={theme.text} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="16 3 21 3 21 8" /><line x1="4" y1="20" x2="21" y2="3" /><polyline points="21 16 21 21 16 21" /><line x1="15" y1="15" x2="21" y2="21" /></svg>
                         </motion.button>
                     </motion.div>

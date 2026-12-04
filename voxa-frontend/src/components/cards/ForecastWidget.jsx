@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React from 'react';
 import { motion } from 'framer-motion';
 import { Cloud, CloudRain, CloudSnow, Sun, CloudLightning, Wind, Droplets, ThermometerSun, MapPin, AlertTriangle, CalendarDays } from 'lucide-react';
 
@@ -19,9 +19,25 @@ const getConditionIcon = (condition, className = "w-5 h-5") => {
   return <Sun className={`${className} text-[#FFD60A]`} />;
 };
 
+const computeTempRange = (list) => {
+  if (!list.length) return { minTemp: 0, maxTemp: 1 };
+  let min = Infinity, max = -Infinity;
+  list.forEach(d => {
+    if (typeof d.low === 'number' && d.low < min) min = d.low;
+    if (typeof d.high === 'number' && d.high > max) max = d.high;
+  });
+  if (!Number.isFinite(min) || !Number.isFinite(max)) return { minTemp: 0, maxTemp: 1 };
+  return { minTemp: min - 2, maxTemp: max + 2 };
+};
+
 const ForecastWidget = ({ data }) => {
-  const { location = 'Unknown Location', currentTemp, currentCondition, days = [], error } = data || {};
-  const safeDays = days || [];
+  const { location = 'Unknown Location', currentTemp, currentCondition, days, error } = data || {};
+  const safeDays = Array.isArray(days) ? days : [];
+
+  // ─── Temperature Bar Scaling Logic ───
+  const { minTemp, maxTemp } = computeTempRange(safeDays);
+
+  const tempRange = maxTemp - minTemp || 1;
 
   // ─── Error State ───
   if (error || safeDays.length === 0) {
@@ -46,19 +62,6 @@ const ForecastWidget = ({ data }) => {
   else if (cLower.includes('cloud')) themeColor = '#8E8E93'; // Overcast Gray
   else if (cLower.includes('snow')) themeColor = '#78C5F9'; // Icy Blue
   else if (cLower.includes('clear') || cLower.includes('sun')) themeColor = '#32ADE6'; // Sky Cyan
-
-  // ─── Temperature Bar Scaling Logic ───
-  const { minTemp, maxTemp } = useMemo(() => {
-    let min = Infinity, max = -Infinity;
-    safeDays.forEach(d => {
-      if (d.low < min) min = d.low;
-      if (d.high > max) max = d.high;
-    });
-    // Add a slight buffer
-    return { minTemp: min - 2, maxTemp: max + 2 };
-  }, [safeDays]);
-
-  const tempRange = maxTemp - minTemp || 1;
 
   return (
     <motion.div
@@ -109,7 +112,7 @@ const ForecastWidget = ({ data }) => {
           <div className="flex flex-col items-center justify-center p-3 rounded-[18px]" style={{ background: 'rgba(255,255,255,0.04)' }}>
             <Droplets className="w-4 h-4 text-[#32ADE6] mb-1.5" />
             <span className="text-[10px] text-white/40 font-semibold uppercase tracking-wider mb-0.5">Rain</span>
-            <span className="text-[14px] font-bold text-white tabular-nums">{safeDays[0]?.rain || '0%'}</span>
+            <span className="text-[14px] font-bold text-white tabular-nums">{safeDays[0]?.rain ?? 0}%</span>
           </div>
           <div className="flex flex-col items-center justify-center p-3 rounded-[18px]" style={{ background: 'rgba(255,255,255,0.04)' }}>
             <Wind className="w-4 h-4 text-[#EBEBF5] opacity-80 mb-1.5" />
@@ -143,9 +146,9 @@ const ForecastWidget = ({ data }) => {
                   {/* Icon & Rain Chance */}
                   <div className="flex items-center gap-2 w-16 sm:w-20 justify-start">
                     {getConditionIcon(dayObj.condition, "w-5 h-5 drop-shadow-sm")}
-                    {dayObj.rain && parseInt(dayObj.rain) > 20 && (
+                    {Number(dayObj.rain) > 20 && (
                       <span className="text-[11px] font-bold text-[#32ADE6] tabular-nums tracking-tighter">
-                        {dayObj.rain}
+                        {Number(dayObj.rain)}%
                       </span>
                     )}
                   </div>

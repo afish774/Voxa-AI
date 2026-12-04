@@ -22,9 +22,27 @@ const userSchema = new mongoose.Schema({
     // 🚀 Tokens for sending emails via Voxa
     gmailAccessToken: { type: String },
     gmailRefreshToken: { type: String },
+
+    // 🛡️ Email verification & password reset security fields
+    isEmailVerified: { type: Boolean, default: true },
+    emailVerificationTokenHash: { type: String, select: false },
+    emailVerificationCodeHash: { type: String, select: false },
+    emailVerificationExpires: { type: Date, select: false },
+    emailVerificationAttempts: { type: Number, default: 0, select: false },
+    emailVerificationSentAt: { type: Date, select: false },
+
+    passwordResetTokenHash: { type: String, select: false },
+    passwordResetCodeHash: { type: String, select: false },
+    passwordResetExpires: { type: Date, select: false },
+    passwordResetAttempts: { type: Number, default: 0, select: false },
+    passwordResetSentAt: { type: Date, select: false },
 }, {
     timestamps: true,
 });
+
+userSchema.index({ googleId: 1 }, { sparse: true });
+userSchema.index({ githubId: 1 }, { sparse: true });
+userSchema.index({ facebookId: 1 }, { sparse: true });
 
 userSchema.methods.matchPassword = async function (enteredPassword) {
     if (!this.password) return false;

@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { memo, useCallback, useEffect, useRef, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 
 const EMOTION_AURA = {
@@ -11,33 +11,41 @@ const EMOTION_AURA = {
     surprise: "rgba(251, 146, 60, 0.4)"
 };
 
-export default function SpatialCameraWindow({ isActive, onClose, videoRef, onEmotionDetected }) {
+const SpatialCameraWindow = memo(function SpatialCameraWindow({ isActive, onClose, videoRef, onEmotionDetected }) {
     const [currentMood, setCurrentMood] = useState("neutral");
     const [hasMultipleCameras, setHasMultipleCameras] = useState(false);
     const [facingMode, setFacingMode] = useState("user");
     const scanIntervalRef = useRef(null);
-    // 🛠️ SURGICAL FIX: Track mount state to prevent state updates after logout unmount
+    const scanCanvasRef = useRef(null);
     const mountedRef = useRef(true);
-    useEffect(() => { return () => { mountedRef.current = false; }; }, []);
-
-    // Helper function to check devices
-    const checkHardwareDevices = async () => {
-        try {
-            const devices = await navigator.mediaDevices.enumerateDevices();
-            const videoInputs = devices.filter(d => d.kind === 'videoinput');
-            setHasMultipleCameras(videoInputs.length > 1);
-        } catch (err) { }
-    };
 
     useEffect(() => {
-        checkHardwareDevices();
+        mountedRef.current = true;
+        return () => { mountedRef.current = false; };
+    }, []);
+
+    const checkHardwareDevices = useCallback(async () => {
+        try {
+            if (!navigator.mediaDevices?.enumerateDevices) return;
+            const devices = await navigator.mediaDevices.enumerateDevices();
+            const videoInputs = devices.filter(d => d.kind === 'videoinput');
+            if (mountedRef.current) {
+                setHasMultipleCameras(videoInputs.length > 1);
+            }
+        } catch { /* camera enumeration unsupported */ }
     }, []);
 
     useEffect(() => {
-        let stream;
-        if (isActive) {
-            navigator.mediaDevices.getUserMedia({ video: { facingMode: facingMode } })
+        let stream = null;
+        let cancelled = false;
+
+        if (isActive && navigator.mediaDevices?.getUserMedia) {
+            navigator.mediaDevices.getUserMedia({ video: { facingMode } })
                 .then((s) => {
+                    if (cancelled) {
+                        s.getTracks().forEach(track => track.stop());
+                        return;
+                    }
                     stream = s;
                     if (videoRef.current) videoRef.current.srcObject = s;
                     checkHardwareDevices();
@@ -45,50 +53,64 @@ export default function SpatialCameraWindow({ isActive, onClose, videoRef, onEmo
                 .catch((err) => console.error("Webcam error:", err));
         }
         return () => {
+            cancelled = true;
             if (stream) stream.getTracks().forEach(track => track.stop());
             if (scanIntervalRef.current) clearInterval(scanIntervalRef.current);
         };
-    }, [isActive, facingMode, videoRef]);
+    }, [isActive, facingMode, videoRef, checkHardwareDevices]);
 
-    // 🚀 THE NEW PYTHON AI SCANNER (Safely Kept)
     useEffect(() => {
-        if (isActive) {
-            scanIntervalRef.current = setInterval(async () => {
-                if (!videoRef.current || videoRef.current.readyState < 2) return;
+        if (!isActive) return;
 
-                // Create a temporary canvas to snap the frame
-                const canvas = document.createElement("canvas");
-                canvas.width = 400; // Resize to save bandwidth
-                canvas.height = 300;
-                const ctx = canvas.getContext("2d");
-                ctx.drawImage(videoRef.current, 0, 0, canvas.width, canvas.height);
+        let inFlight = false;
+        const abortController = new AbortController();
 
-                const base64Frame = canvas.toDataURL("image/jpeg", 0.5);
+        scanIntervalRef.current = setInterval(async () => {
+            if (document.hidden || inFlight || !videoRef.current || videoRef.current.readyState < 2) return;
 
-                try {
-                    // Send to our new Python Microservice!
-                    const formData = new FormData();
-                    formData.append("image_b64", base64Frame);
+            if (!scanCanvasRef.current) {
+                const c = document.createElement("canvas");
+                c.width = 400;
+                c.height = 300;
+                scanCanvasRef.current = c;
+            }
+            const canvas = scanCanvasRef.current;
+            const ctx = canvas.getContext("2d");
+            if (!ctx) return;
+            ctx.drawImage(videoRef.current, 0, 0, canvas.width, canvas.height);
 
-                    const response = await fetch("https://afishskibidisigma-voxa-emotion-engine.hf.space/analyze/vision", {
-                        method: "POST",
-                        body: formData
-                    });
+            const base64Frame = canvas.toDataURL("image/jpeg", 0.5);
+            inFlight = true;
 
-                    const data = await response.json();
+            try {
+                const formData = new FormData();
+                formData.append("image_b64", base64Frame);
 
-                    if (data.success && data.dominant_emotion && mountedRef.current) { // 🛠️ SURGICAL FIX: Guard unmounted state
-                        setCurrentMood(data.dominant_emotion);
-                        // Send the emotion up to App.jsx so Llama knows!
-                        if (onEmotionDetected) onEmotionDetected(data.dominant_emotion);
-                    }
-                } catch (error) {
+                const response = await fetch("https://afishskibidisigma-voxa-emotion-engine.hf.space/analyze/vision", {
+                    method: "POST",
+                    body: formData,
+                    signal: abortController.signal,
+                });
+
+                if (!response.ok) return;
+
+                const data = await response.json();
+
+                if (data.success && data.dominant_emotion && mountedRef.current) {
+                    setCurrentMood(data.dominant_emotion);
+                    if (onEmotionDetected) onEmotionDetected(data.dominant_emotion);
+                }
+            } catch (error) {
+                if (error?.name !== 'AbortError') {
                     console.error("Failed to reach Python Emotion Engine:", error);
                 }
-            }, 3000); // Scans every 3 seconds
-        }
+            } finally {
+                inFlight = false;
+            }
+        }, 3000);
 
         return () => {
+            abortController.abort();
             if (scanIntervalRef.current) clearInterval(scanIntervalRef.current);
         };
     }, [isActive, onEmotionDetected, videoRef]);
@@ -101,10 +123,10 @@ export default function SpatialCameraWindow({ isActive, onClose, videoRef, onEmo
                 <motion.div
                     style={{
                         position: "fixed", inset: 0, zIndex: 200, display: "flex",
-                        alignItems: "flex-start", // 🚀 PiP Positioning (Top)
-                        justifyContent: "flex-end", // 🚀 PiP Positioning (Right)
-                        paddingTop: "clamp(80px, 12vh, 100px)", // Clears Navbar
-                        paddingRight: "clamp(16px, 4vw, 32px)", // Edge margin
+                        alignItems: "flex-start",
+                        justifyContent: "flex-end",
+                        paddingTop: "clamp(80px, 12vh, 100px)",
+                        paddingRight: "clamp(16px, 4vw, 32px)",
                         pointerEvents: "none"
                     }}
                 >
@@ -118,8 +140,8 @@ export default function SpatialCameraWindow({ isActive, onClose, videoRef, onEmo
                         transition={{ type: "spring", stiffness: 350, damping: 30, boxShadow: { duration: 1.5 } }}
                         style={{
                             pointerEvents: "auto",
-                            width: "clamp(140px, 20vw, 240px)",  // 🚀 PiP Size
-                            height: "clamp(180px, 25vh, 340px)", // 🚀 PiP Size
+                            width: "clamp(140px, 20vw, 240px)",
+                            height: "clamp(180px, 25vh, 340px)",
                             borderRadius: 24,
                             border: `1.5px solid ${EMOTION_AURA[currentMood] || "rgba(255,255,255,0.15)"}`,
                             position: "relative", overflow: "hidden", display: "flex", flexDirection: "column",
@@ -131,14 +153,14 @@ export default function SpatialCameraWindow({ isActive, onClose, videoRef, onEmo
                         {/* Top Controls: Scaled down to fit smaller window */}
                         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", zIndex: 10 }}>
                             {hasMultipleCameras ? (
-                                <button onClick={toggleCamera} style={{ background: "rgba(0,0,0,0.45)", backdropFilter: "blur(20px) saturate(150%)", border: "1px solid rgba(255,255,255,0.2)", width: 32, height: 32, borderRadius: "50%", color: "#fff", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", outline: "none", transition: "background 0.2s" }} whileHover={{ backgroundColor: "rgba(255,255,255,0.25)" }}>
+                                <motion.button onClick={toggleCamera} aria-label="Switch Camera" className="voxa-liquid-btn voxa-liquid-glass-dark" style={{ width: 32, height: 32, borderRadius: "50%", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", outline: "none" }} whileTap={{ scale: 0.96 }}>
                                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M20 10c0-4.4-3.6-8-8-8s-8 3.6-8 8" /><path d="M2 6v4h4" /><path d="M4 14c0 4.4 3.6 8 8 8s8-3.6 8-8" /><path d="M22 18v-4h-4" /></svg>
-                                </button>
+                                </motion.button>
                             ) : (<div style={{ width: 32, height: 32 }} />)}
 
-                            <button onClick={onClose} style={{ background: "rgba(255,255,255,0.15)", backdropFilter: "blur(20px) saturate(150%)", border: "1px solid rgba(255,255,255,0.2)", width: 32, height: 32, borderRadius: "50%", color: "#fff", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", outline: "none", transition: "background 0.2s" }} whileHover={{ backgroundColor: "rgba(255,255,255,0.25)" }}>
+                            <motion.button onClick={onClose} aria-label="Close Camera" className="voxa-liquid-btn voxa-liquid-glass-dark" style={{ width: 32, height: 32, borderRadius: "50%", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", outline: "none" }} whileTap={{ scale: 0.96 }}>
                                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
-                            </button>
+                            </motion.button>
                         </div>
 
                         {/* Scanner Laser */}
@@ -148,4 +170,6 @@ export default function SpatialCameraWindow({ isActive, onClose, videoRef, onEmo
             )}
         </AnimatePresence>
     );
-}
+});
+
+export default SpatialCameraWindow;

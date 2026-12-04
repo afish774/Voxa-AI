@@ -11,7 +11,7 @@ import { Calculator, FunctionSquare, Equal, ChevronDown, AlertTriangle, Layers }
 // ============================================================================
 
 const TYPE_LABELS = {
-  arithmetic: 'Arithmetic', percentage_value: 'Percentage', percentage_what: 'Percentage',
+  arithmetic: 'Arithmetic', percentage: 'Percentage', percentage_value: 'Percentage', percentage_what: 'Percentage',
   tip: 'Tip Calculator', discount: 'Discount', unit_conversion: 'Conversion',
   bmi: 'BMI Calculator', compound_interest: 'Compound Interest',
   simple_interest: 'Simple Interest', age: 'Age Calculator',
@@ -20,8 +20,9 @@ const TYPE_LABELS = {
 const CalculatorWidget = ({ data }) => {
   const {
     expression = '', result = '0', formula, steps,
-    type = 'arithmetic', extras, error,
+    type, subType, extras, error,
   } = data || {};
+  const calcType = subType || (type && type !== 'calculator' ? type : 'arithmetic');
 
   const safeSteps = steps || [];
   const [showSteps, setShowSteps] = useState(false);
@@ -74,7 +75,7 @@ const CalculatorWidget = ({ data }) => {
           </div>
           <span className="text-[11px] font-bold text-white/50 uppercase tracking-wider px-2 py-1 rounded-md"
             style={{ background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(255,255,255,0.05)' }}>
-            {TYPE_LABELS[type] || 'Calculation'}
+            {TYPE_LABELS[calcType] || 'Calculation'}
           </span>
         </div>
 
@@ -106,13 +107,13 @@ const CalculatorWidget = ({ data }) => {
         {/* ─── Extra Variables Grid ─── */}
         {extras && Object.keys(extras).length > 0 && (
           <div className="grid grid-cols-2 gap-2 mb-4 pt-4" style={{ borderTop: '1px solid rgba(255,255,255,0.06)' }}>
-            {Object.entries(extras).map(([key, val], i) => (
+            {Object.entries(extras).map(([key, val]) => (
               <div key={key} className="flex flex-col p-3 rounded-[16px]" style={{ background: 'rgba(255,255,255,0.03)' }}>
                 <span className="text-[10px] text-white/40 font-semibold uppercase tracking-wider mb-1 truncate">
                   {key.replace(/([A-Z])/g, ' $1').trim()}
                 </span>
                 <span className="text-[15px] font-semibold text-white/90 tabular-nums leading-tight break-words">
-                  {val}
+                  {String(val ?? '')}
                 </span>
               </div>
             ))}
