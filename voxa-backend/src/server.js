@@ -10,7 +10,10 @@ import chatRoutes from './routes/chatRoutes.js';
 import memoryRoutes from './routes/memoryRoutes.js';
 import sportsRoutes from './routes/sportsRoutes.js';
 import learnRoutes from './routes/learnRoutes.js';
+import reminderRoutes from './routes/reminderRoutes.js';
 import { warmUpEmbeddings } from './services/memory.js';
+import { getEmailProviderStatus } from './services/emailService.js';
+import { getTtsProviderStatus } from './services/tts.js';
 
 dotenv.config();
 
@@ -100,6 +103,7 @@ app.use('/api/chat', chatRoutes);
 app.use('/api/memory', memoryRoutes);
 app.use('/api/sports', sportsRoutes);
 app.use('/api/learn', learnRoutes);
+app.use('/api/reminders', reminderRoutes);
 
 // ============================================================================
 // 💚 HEALTH CHECK
@@ -132,5 +136,13 @@ const PORT = process.env.PORT || 5000;
 
 server = app.listen(PORT, () => {
     console.log(`🚀 Voxa Engine live on port ${PORT}`);
+    const emailStatus = getEmailProviderStatus();
+    console.log(
+        emailStatus.configured
+            ? `📧 [Email] Provider: ${emailStatus.label} (from: ${emailStatus.from})`
+            : `⚠️ [Email] No email provider configured — running in ${emailStatus.label} mode`
+    );
+    const ttsStatus = getTtsProviderStatus();
+    console.log(`🔊 [TTS] Primary: ${ttsStatus.label} | Fallback: ${ttsStatus.fallback}`);
     warmUpEmbeddings();
 });

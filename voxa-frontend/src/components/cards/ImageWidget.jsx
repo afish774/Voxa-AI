@@ -3,26 +3,74 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { Sparkles, Download, Wand2, AlertTriangle } from 'lucide-react';
 
 const ImageWidget = ({ data }) => {
-    const { prompt, imageUrl, style, width, height, seed, error } = data || {};
+    const { prompt, imageUrl, regenerateUrl, style, width, height, seed, error } = data || {};
     const [isLoaded, setIsLoaded] = useState(false);
     const [loadError, setLoadError] = useState(false);
     const [prevUrl, setPrevUrl] = useState(imageUrl);
+    const [activeUrl, setActiveUrl] = useState(imageUrl);
+    const [retriedFallback, setRetriedFallback] = useState(false);
 
     if (prevUrl !== imageUrl) {
         setPrevUrl(imageUrl);
+        setActiveUrl(imageUrl);
         setIsLoaded(false);
         setLoadError(false);
+        setRetriedFallback(false);
     }
+
+    const handleImageError = () => {
+        if (!retriedFallback && activeUrl) {
+            try {
+                const parsed = new URL(activeUrl);
+                parsed.searchParams.set('model', 'turbo');
+                parsed.searchParams.set('seed', String(Math.floor(Math.random() * 1000000)));
+                setRetriedFallback(true);
+                setIsLoaded(false);
+                setActiveUrl(parsed.toString());
+                return;
+            } catch { /* fall through */ }
+        }
+        setLoadError(true);
+        setIsLoaded(true);
+    };
+
+    const handleManualRetry = () => {
+        const base = regenerateUrl || imageUrl;
+        if (!base) return;
+        try {
+            const parsed = new URL(base);
+            parsed.searchParams.set('seed', String(Math.floor(Math.random() * 1000000)));
+            setLoadError(false);
+            setIsLoaded(false);
+            setRetriedFallback(false);
+            setActiveUrl(parsed.toString());
+        } catch {
+            setLoadError(false);
+            setIsLoaded(false);
+            setActiveUrl(base);
+        }
+    };
 
     if (error || loadError) {
         return (
             <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }}
-                className="w-full max-w-[420px] rounded-[24px] p-5 mt-4 flex items-center gap-2"
+                className="w-full max-w-[420px] rounded-[24px] p-5 mt-4 flex items-center justify-between gap-3"
                 style={{ background: '#1C1C1E', border: '1px solid rgba(255,69,58,0.2)' }}>
-                <AlertTriangle className="w-4 h-4 text-[#FF453A] shrink-0" />
-                <span className="text-[13px] text-[#FF453A] font-medium">
-                    {error || 'Failed to load generated image.'}
-                </span>
+                <div className="flex items-center gap-2 min-w-0">
+                    <AlertTriangle className="w-4 h-4 text-[#FF453A] shrink-0" />
+                    <span className="text-[13px] text-[#FF453A] font-medium truncate">
+                        {error || 'Failed to load generated image.'}
+                    </span>
+                </div>
+                {(regenerateUrl || imageUrl) && (
+                    <button
+                        type="button"
+                        onClick={handleManualRetry}
+                        className="px-3 py-1 rounded-full text-[12px] font-semibold text-white bg-white/10 hover:bg-white/20 shrink-0 cursor-pointer transition-colors"
+                    >
+                        Retry
+                    </button>
+                )}
             </motion.div>
         );
     }
@@ -70,12 +118,12 @@ const ImageWidget = ({ data }) => {
                         )}
                     </AnimatePresence>
 
-                    {imageUrl && (
+                    {activeUrl && (
                         <img
-                            src={imageUrl}
+                            src={activeUrl}
                             alt={prompt}
                             onLoad={() => setIsLoaded(true)}
-                            onError={() => { setLoadError(true); setIsLoaded(true); }}
+                            onError={handleImageError}
                             className={`w-full h-full object-cover transition-opacity duration-700 ${isLoaded ? 'opacity-100' : 'opacity-0'}`}
                         />
                     )}
@@ -88,7 +136,7 @@ const ImageWidget = ({ data }) => {
                     </p>
                     {isLoaded && !loadError && (
                         <a
-                            href={imageUrl}
+                            href={activeUrl}
                             download={`voxa-ai-${seed || 'generated'}.png`}
                             target="_blank"
                             rel="noopener noreferrer"

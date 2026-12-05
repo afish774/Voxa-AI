@@ -6,7 +6,8 @@
   "type": "module",
   "scripts": {
     "start": "node --dns-result-order=ipv4first src/server.js",
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "test": "echo \"Error: no test specified\" && exit 1",
+    "test:email": "node --dns-result-order=ipv4first scripts/testEmail.js"
   },
   "keywords": [],
   "author": "",
@@ -32,6 +33,7 @@
     "lru-cache": "^11.3.5",
     "mongodb": "^7.1.1",
     "mongoose": "^9.4.1",
+    "msedge-tts": "^2.1.1",
     "nodemailer": "^8.0.5",
     "p-queue": "^9.1.2",
     "passport": "^0.7.0",

@@ -1,0 +1,25 @@
+{
+  "name": "Voxa AI Voice Assistant",
+  "short_name": "Voxa",
+  "description": "Real-time multimodal AI voice assistant with neural speech, vision, screen share, and smart widgets.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#05050a",
+  "theme_color": "#05050a",
+  "icons": [
+    {
+      "src": "/voxa-logo-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/voxa-logo.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

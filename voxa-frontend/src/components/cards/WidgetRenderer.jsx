@@ -52,6 +52,34 @@ function WidgetSkeleton({ theme }) {
   );
 }
 
+const getWidgetAttribution = (card) => {
+  if (!card || card.error) return null;
+  const t = String(card.type || '').toLowerCase();
+  const ts = card.timestamp || card.date || card.earthDate || '';
+  const suffix = ts ? ` · ${ts}` : ' · Live';
+
+  switch (t) {
+    case 'currency': return `via ${card.source || 'ExchangeRate-API'}${suffix}`;
+    case 'weather': return 'via wttr.in / Open-Meteo · Live';
+    case 'forecast': return 'via Open-Meteo · Live';
+    case 'nasa':
+    case 'apod': return `via ${card.copyright || 'NASA Open Archives'}${suffix}`;
+    case 'news': return 'via GNews · Live';
+    case 'stock': return `via Yahoo Finance${card.marketState ? ` · ${card.marketState}` : ' · Live'}`;
+    case 'crypto': return 'via CoinPaprika · Live';
+    case 'medicine': return 'via OpenFDA Drug Labels';
+    case 'movie': return 'via OMDb';
+    case 'recipe': return 'via TheMealDB';
+    case 'translate': return `via ${card.poweredBy || 'MyMemory'}`;
+    case 'image': return `via ${card.poweredBy || 'Pollinations.ai'}`;
+    case 'sports': return 'via Live Sports Feed';
+    case 'places': return 'via Google Places · Live';
+    case 'music': return 'via MusicBrainz / Lyrics.ovh';
+    case 'flight': return 'via Live Flight Data';
+    default: return null;
+  }
+};
+
 // ============================================================================
 // 🎨 WidgetRenderer — Master Card Router
 // ============================================================================
@@ -108,6 +136,8 @@ const WidgetRenderer = memo(function WidgetRenderer({ card, theme }) {
   const widget = renderWidget();
   if (!widget) return null;
 
+  const attribution = getWidgetAttribution(card);
+
   return (
     <div style={{
       width: '100%',
@@ -117,6 +147,19 @@ const WidgetRenderer = memo(function WidgetRenderer({ card, theme }) {
       <Suspense fallback={<WidgetSkeleton theme={theme} />}>
         {widget}
       </Suspense>
+      {attribution && (
+        <p
+          style={{
+            margin: '8px 0 0 4px',
+            fontSize: 11,
+            fontWeight: 500,
+            letterSpacing: '0.01em',
+            color: theme?.textFaint || 'rgba(255,255,255,0.4)',
+          }}
+        >
+          {attribution}
+        </p>
+      )}
     </div>
   );
 });

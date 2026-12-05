@@ -16,41 +16,81 @@ const formatCodeDisplay = (code = '') => {
     return clean.length === 6 ? `${clean.slice(0, 3)} ${clean.slice(3)}` : clean;
 };
 
+const EMAIL_TIMEOUT_MS = 12000;
+
+export function getEmailProviderStatus() {
+    if (process.env.BREVO_API_KEY?.trim()) {
+        return { configured: true, provider: 'brevo', label: 'Brevo HTTPS API', from: getFromAddress('brevo') };
+    }
+    if (process.env.RESEND_API_KEY?.trim()) {
+        return { configured: true, provider: 'resend', label: 'Resend HTTPS API', from: getFromAddress('resend') };
+    }
+    if (process.env.SMTP_HOST?.trim() && process.env.SMTP_USER?.trim() && process.env.SMTP_PASS) {
+        return {
+            configured: true,
+            provider: 'smtp',
+            label: `SMTP (${process.env.SMTP_HOST.trim()})`,
+            from: getFromAddress('smtp'),
+        };
+    }
+    if (process.env.GMAIL_USER?.trim() && process.env.GMAIL_APP_PASSWORD?.replace(/\s+/g, '')) {
+        return {
+            configured: true,
+            provider: 'gmail',
+            label: `Gmail SMTP (${process.env.GMAIL_USER.trim()})`,
+            from: getFromAddress('gmail'),
+        };
+    }
+    return {
+        configured: false,
+        provider: 'dev-preview',
+        label: process.env.NODE_ENV === 'production' ? 'Not configured' : 'Dev Console Preview',
+        from: getFromAddress('dev-preview'),
+    };
+}
+
 export function isEmailConfigured() {
-    const hasSmtp = Boolean(process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS);
-    const hasGmailApp = Boolean(process.env.GMAIL_USER && process.env.GMAIL_APP_PASSWORD);
-    return hasSmtp || hasGmailApp;
+    return getEmailProviderStatus().configured;
 }
 
 function getTransporter() {
-    if (!isEmailConfigured()) return null;
+    const status = getEmailProviderStatus();
+    if (status.provider !== 'smtp' && status.provider !== 'gmail') return null;
 
     const smtpHost = process.env.SMTP_HOST?.trim();
     const smtpPort = Number(process.env.SMTP_PORT) || 587;
     const smtpUser = process.env.SMTP_USER?.trim();
     const smtpPass = process.env.SMTP_PASS;
     const gmailUser = process.env.GMAIL_USER?.trim();
-    const gmailPass = process.env.GMAIL_APP_PASSWORD;
+    const gmailPass = process.env.GMAIL_APP_PASSWORD?.replace(/\s+/g, '');
 
-    const nextKey = smtpHost
+    const nextKey = status.provider === 'smtp'
         ? `smtp:${smtpHost}:${smtpPort}:${smtpUser}`
-        : `gmail:${gmailUser}`;
+        : `gmail:${gmailUser}:${gmailPass?.length || 0}`;
 
     if (cachedTransporter && cachedConfigKey === nextKey) {
         return cachedTransporter;
     }
 
-    if (smtpHost && smtpUser && smtpPass) {
+    const timeouts = {
+        connectionTimeout: EMAIL_TIMEOUT_MS,
+        greetingTimeout: EMAIL_TIMEOUT_MS,
+        socketTimeout: 15000,
+    };
+
+    if (status.provider === 'smtp') {
         cachedTransporter = nodemailer.createTransport({
             host: smtpHost,
             port: smtpPort,
             secure: smtpPort === 465,
             auth: { user: smtpUser, pass: smtpPass },
+            ...timeouts,
         });
     } else {
         cachedTransporter = nodemailer.createTransport({
             service: 'gmail',
             auth: { user: gmailUser, pass: gmailPass },
+            ...timeouts,
         });
     }
 
@@ -58,10 +98,79 @@ function getTransporter() {
     return cachedTransporter;
 }
 
-function getFromAddress() {
+function getFromAddress(provider) {
     if (process.env.EMAIL_FROM?.trim()) return process.env.EMAIL_FROM.trim();
     const fallbackUser = process.env.SMTP_USER?.trim() || process.env.GMAIL_USER?.trim();
-    return fallbackUser ? `Voxa AI <${fallbackUser}>` : 'Voxa AI <no-reply@voxa.ai>';
+    if (fallbackUser) return `Voxa AI <${fallbackUser}>`;
+    if (provider === 'resend') return 'Voxa AI <onboarding@resend.dev>';
+    return 'Voxa AI <no-reply@voxa.ai>';
+}
+
+function parseFromAddress(rawFrom) {
+    const clean = String(rawFrom || '').trim();
+    const match = clean.match(/^(?:"?([^"]*?)"?\s*)?<([^>]+)>$/);
+    if (match) {
+        return {
+            name: (match[1] || '').trim() || 'Voxa AI',
+            email: match[2].trim(),
+        };
+    }
+    return {
+        name: 'Voxa AI',
+        email: clean || 'no-reply@voxa.ai',
+    };
+}
+
+async function sendViaBrevo({ to, subject, text, html, from }) {
+    const apiKey = process.env.BREVO_API_KEY?.trim();
+    const sender = parseFromAddress(from);
+    const res = await fetch('https://api.brevo.com/v3/smtp/email', {
+        method: 'POST',
+        headers: {
+            accept: 'application/json',
+            'content-type': 'application/json',
+            'api-key': apiKey,
+        },
+        body: JSON.stringify({
+            sender,
+            to: [{ email: to }],
+            subject,
+            htmlContent: html,
+            textContent: text,
+        }),
+        signal: AbortSignal.timeout(EMAIL_TIMEOUT_MS),
+    });
+
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+        throw new Error(`Brevo API error (${res.status}): ${data.message || res.statusText}`);
+    }
+    return { delivered: true, provider: 'brevo', messageId: data.messageId || null };
+}
+
+async function sendViaResend({ to, subject, text, html, from }) {
+    const apiKey = process.env.RESEND_API_KEY?.trim();
+    const res = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: {
+            Authorization: `Bearer ${apiKey}`,
+            'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+            from,
+            to: [to],
+            subject,
+            html,
+            text,
+        }),
+        signal: AbortSignal.timeout(EMAIL_TIMEOUT_MS),
+    });
+
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+        throw new Error(`Resend API error (${res.status}): ${data.message || res.statusText}`);
+    }
+    return { delivered: true, provider: 'resend', messageId: data.id || null };
 }
 
 function buildEmailHtml({ name, badge, heading, intro, code, buttonLabel, actionUrl, expiryText, footerNote }) {
@@ -125,6 +234,15 @@ function buildEmailHtml({ name, badge, heading, intro, code, buttonLabel, action
 }
 
 async function deliverMail({ to, subject, text, html, previewMeta }) {
+    const status = getEmailProviderStatus();
+
+    if (status.provider === 'brevo') {
+        return sendViaBrevo({ to, subject, text, html, from: status.from });
+    }
+    if (status.provider === 'resend') {
+        return sendViaResend({ to, subject, text, html, from: status.from });
+    }
+
     const transporter = getTransporter();
     if (!transporter) {
         if (process.env.NODE_ENV === 'production') {
@@ -136,17 +254,17 @@ async function deliverMail({ to, subject, text, html, previewMeta }) {
         console.log(`   Code : ${previewMeta.code}`);
         console.log(`   Link : ${previewMeta.url}`);
         console.log('══════════════════════════════════════════════════════════════\n');
-        return { delivered: false, devPreview: true };
+        return { delivered: false, devPreview: true, provider: 'dev-preview' };
     }
 
     const info = await transporter.sendMail({
-        from: getFromAddress(),
+        from: status.from,
         to,
         subject,
         text,
         html,
     });
-    return { delivered: true, messageId: info.messageId };
+    return { delivered: true, provider: status.provider, messageId: info.messageId };
 }
 
 export async function sendVerificationEmail({ to, name, code, verifyUrl }) {

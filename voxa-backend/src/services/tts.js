@@ -1,44 +1,106 @@
 import textToSpeech from '@google-cloud/text-to-speech';
+import { MsEdgeTTS, OUTPUT_FORMAT } from 'msedge-tts';
 import dotenv from 'dotenv';
 import { LRUCache } from 'lru-cache';
+import { loadGroqKeys, classifyKeyError } from './groqPool.js';
 
 dotenv.config();
 
-let clientOptions = {};
+const HAS_GOOGLE_CREDENTIALS = Boolean(
+    process.env.GOOGLE_CREDENTIALS || process.env.GOOGLE_APPLICATION_CREDENTIALS
+);
 
-try {
-    if (process.env.GOOGLE_CREDENTIALS) {
-        clientOptions.credentials = JSON.parse(process.env.GOOGLE_CREDENTIALS);
-        console.log("🔐 Google TTS Authenticated securely from memory.");
-    } else if (!process.env.GOOGLE_APPLICATION_CREDENTIALS) {
-        console.warn("⚠️ GOOGLE_CREDENTIALS and GOOGLE_APPLICATION_CREDENTIALS are missing.");
+let googleClient = null;
+const getGoogleClient = () => {
+    if (!HAS_GOOGLE_CREDENTIALS) return null;
+    if (googleClient) return googleClient;
+
+    const clientOptions = {};
+    try {
+        if (process.env.GOOGLE_CREDENTIALS) {
+            clientOptions.credentials = JSON.parse(process.env.GOOGLE_CREDENTIALS);
+            console.log('🔐 Google TTS Authenticated securely from memory.');
+        }
+        googleClient = new textToSpeech.TextToSpeechClient(clientOptions);
+    } catch (e) {
+        console.error('❌ Failed to initialize Google TTS:', e.message);
+        return null;
     }
-} catch (e) {
-    console.error("❌ Failed to parse GOOGLE_CREDENTIALS JSON:", e.message);
-}
+    return googleClient;
+};
 
-const client = new textToSpeech.TextToSpeechClient(clientOptions);
-
-// 🛡️ OMNI-AUDIT FIX: [TTS-01] Google TTS has a 5000-byte per-request limit.
-// Cap at 4800 to leave headroom for encoding overhead. Without this, long LLM
-// responses silently fail or get truncated by Google's API.
 const MAX_TTS_BYTES = 4800;
-const MAX_CACHEABLE_TTS_CHARS = 320;
+const MAX_CACHEABLE_TTS_CHARS = 360;
+const TTS_TIMEOUT_MS = 10000;
+const TTS_COOLDOWN_MS = 10 * 60 * 1000;
+let ttsDisabledUntil = 0;
+let groqTtsDisabledUntil = 0;
 
 const ttsCache = new LRUCache({
-    max: 120,
-    maxSize: 16 * 1024 * 1024, // 16 MB cap on base64 audio strings
+    max: 160,
+    maxSize: 20 * 1024 * 1024,
     sizeCalculation: (val) => val.length,
-    ttl: 30 * 60 * 1000, // 30 minutes
+    ttl: 30 * 60 * 1000,
 });
 const inFlightTts = new Map();
 
-// 🛡️ OMNI-AUDIT FIX: [IMG-03] 10-second timeout prevents a stalled Google
-// Cloud endpoint from blocking the SSE stream. Without this, a hanging TTS
-// call holds the response open until the 30s client-side timeout fires.
-const TTS_TIMEOUT_MS = 10000;
-const TTS_BILLING_COOLDOWN_MS = 10 * 60 * 1000;
-let ttsDisabledUntil = 0;
+const EDGE_VOICES = {
+    female: 'en-US-AvaMultilingualNeural',
+    male: 'en-US-AndrewMultilingualNeural',
+    british: 'en-GB-RyanNeural',
+    indian: 'en-IN-NeerjaNeural',
+};
+
+const GROQ_ORPHEUS_VOICES = {
+    female: 'autumn',
+    indian: 'diana',
+    male: 'troy',
+    british: 'daniel',
+};
+
+const isMaleVoicePref = (voicePref) => voicePref === 'male' || voicePref === 'british';
+
+export const resolveEdgeVoice = (text = '', voicePref = 'female') => {
+    const male = isMaleVoicePref(voicePref);
+    if (/[\u0D00-\u0D7F]/.test(text)) {
+        return male ? 'ml-IN-MidhunNeural' : 'ml-IN-SobhanaNeural';
+    }
+    if (/[\u0900-\u097F]/.test(text)) {
+        return male ? 'hi-IN-MadhurNeural' : 'hi-IN-SwaraNeural';
+    }
+    if (/[\u0B80-\u0BFF]/.test(text)) {
+        return male ? 'ta-IN-ValluvarNeural' : 'ta-IN-PallaviNeural';
+    }
+    if (/[\u0600-\u06FF]/.test(text)) {
+        return male ? 'ar-SA-HamedNeural' : 'ar-SA-ZariyahNeural';
+    }
+    return EDGE_VOICES[voicePref] || EDGE_VOICES.female;
+};
+
+export const sanitizeForSpeech = (text = '') => {
+    return String(text || '')
+        .replace(/```[\s\S]*?```/g, ' code snippet ')
+        .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '$1')
+        .replace(/https?:\/\/\S+/g, '')
+        .replace(/`([^`]+)`/g, '$1')
+        .replace(/[*_~>#]+/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+};
+
+const truncateToByteLimit = (text, maxBytes = MAX_TTS_BYTES) => {
+    if (Buffer.byteLength(text, 'utf8') <= maxBytes) return text;
+    const truncated = Buffer.from(text, 'utf8')
+        .subarray(0, maxBytes)
+        .toString('utf8')
+        .replace(/\uFFFD+$/, '');
+    const lastSentence = Math.max(
+        truncated.lastIndexOf('. '),
+        truncated.lastIndexOf('! '),
+        truncated.lastIndexOf('? ')
+    );
+    return lastSentence > 0 ? truncated.substring(0, lastSentence + 1) : truncated;
+};
 
 const isTtsAuthOrBillingError = (err) => {
     const code = err?.code;
@@ -58,104 +120,156 @@ const raceWithTimeout = (promise, ms, errMsg) => {
     });
 };
 
-export const generateSpeech = async (text, voicePref = 'female') => {
-    let safeText = typeof text === 'string' ? text.trim() : '';
-    if (!safeText) return null;
+export const getTtsProviderStatus = () => ({
+    provider: 'edge-neural',
+    label: 'Microsoft Edge Neural TTS (Free)',
+    fallback: HAS_GOOGLE_CREDENTIALS
+        ? 'Groq Orpheus / Google Cloud TTS / Browser'
+        : 'Groq Orpheus / Browser SpeechSynthesis',
+});
 
-    if (Date.now() < ttsDisabledUntil) {
+async function synthesizeWithEdgeTts(safeText, voicePref) {
+    const voice = resolveEdgeVoice(safeText, voicePref);
+    const tts = new MsEdgeTTS();
+    try {
+        await raceWithTimeout(
+            tts.setMetadata(voice, OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3),
+            TTS_TIMEOUT_MS,
+            'Edge TTS metadata timed out after 10s'
+        );
+        const { audioStream } = tts.toStream(safeText);
+        const chunks = await raceWithTimeout(
+            (async () => {
+                const bufs = [];
+                for await (const chunk of audioStream) {
+                    if (chunk) bufs.push(chunk);
+                }
+                return bufs;
+            })(),
+            TTS_TIMEOUT_MS,
+            'Edge TTS stream timed out after 10s'
+        );
+        const combined = Buffer.concat(chunks);
+        if (!combined.length) {
+            throw new Error('Edge TTS returned 0-byte audio');
+        }
+        return combined.toString('base64');
+    } finally {
+        try { tts.close(); } catch { /* ignore */ }
+    }
+}
+
+async function synthesizeWithGroqOrpheus(safeText, voicePref) {
+    if (Date.now() < groqTtsDisabledUntil) return null;
+    if (/[\u0D00-\u0D7F\u0900-\u097F\u0B80-\u0BFF\u0600-\u06FF]/.test(safeText)) {
         return null;
     }
 
-    // 🛡️ OMNI-AUDIT FIX: [TTS-01] Truncate to byte limit at sentence boundary
-    if (Buffer.byteLength(safeText, 'utf8') > MAX_TTS_BYTES) {
-        const truncated = Buffer.from(safeText, 'utf8')
-            .subarray(0, MAX_TTS_BYTES)
-            .toString('utf8')
-            .replace(/\uFFFD+$/, '');
-        const lastSentence = Math.max(
-            truncated.lastIndexOf('. '),
-            truncated.lastIndexOf('! '),
-            truncated.lastIndexOf('? ')
+    const keys = loadGroqKeys();
+    if (!keys.length) return null;
+
+    const input = safeText.length > 200 ? safeText.slice(0, 197).trimEnd() + '...' : safeText;
+    const voice = GROQ_ORPHEUS_VOICES[voicePref] || GROQ_ORPHEUS_VOICES.female;
+
+    for (const key of keys) {
+        try {
+            const res = await fetch('https://api.groq.com/openai/v1/audio/speech', {
+                method: 'POST',
+                headers: {
+                    Authorization: `Bearer ${key}`,
+                    'Content-Type': 'application/json',
+                },
+                body: JSON.stringify({
+                    model: 'canopylabs/orpheus-v1-english',
+                    input,
+                    voice,
+                    response_format: 'wav',
+                }),
+                signal: AbortSignal.timeout(TTS_TIMEOUT_MS),
+            });
+
+            if (res.ok) {
+                const buf = await res.arrayBuffer();
+                if (buf.byteLength > 0) {
+                    return `data:audio/wav;base64,${Buffer.from(buf).toString('base64')}`;
+                }
+            }
+
+            const errText = await res.text().catch(() => '');
+            if (/model_terms_required|requires terms acceptance/i.test(errText)) {
+                groqTtsDisabledUntil = Date.now() + TTS_COOLDOWN_MS;
+                return null;
+            }
+            const classified = classifyKeyError({ status: res.status, message: errText });
+            if (!classified.shouldRotate) return null;
+        } catch {
+            // Try next key or fall through cleanly
+        }
+    }
+
+    return null;
+}
+
+async function synthesizeWithGoogleTts(safeText, voicePref) {
+    const client = getGoogleClient();
+    if (!client || Date.now() < ttsDisabledUntil) return null;
+
+    const male = isMaleVoicePref(voicePref);
+    const voiceName = male ? 'en-US-Neural2-D' : 'en-US-Neural2-F';
+
+    try {
+        const [response] = await raceWithTimeout(
+            client.synthesizeSpeech({
+                input: { text: safeText },
+                voice: { languageCode: 'en-US', name: voiceName },
+                audioConfig: { audioEncoding: 'MP3' },
+            }),
+            TTS_TIMEOUT_MS,
+            'Google TTS timed out after 10s'
         );
-        safeText = lastSentence > 0
-            ? truncated.substring(0, lastSentence + 1)
-            : truncated;
-        console.warn(`⚠️ [TTS] Text truncated from ${Buffer.byteLength(text, 'utf8')} to ${Buffer.byteLength(safeText, 'utf8')} bytes`);
+        return response.audioContent.toString('base64');
+    } catch (initialError) {
+        if (isTtsAuthOrBillingError(initialError)) {
+            ttsDisabledUntil = Date.now() + TTS_COOLDOWN_MS;
+            console.warn(`⚠️ [TTS] Google Cloud TTS disabled for 10m: ${initialError.message}`);
+            return null;
+        }
+        return null;
     }
+}
 
-    // 🚀 FIXED: Swapped to 'Neural2' which is highly reliable and universally supported
-    let voiceName = 'en-US-Neural2-F';
-    if (voicePref === 'male') voiceName = 'en-US-Neural2-D';
+export const generateSpeech = async (text, voicePref = 'female') => {
+    const cleaned = sanitizeForSpeech(text);
+    if (!cleaned) return null;
 
-    const cacheKey = `${voiceName}:${safeText}`;
+    const safeText = truncateToByteLimit(cleaned, MAX_TTS_BYTES);
+    const resolvedVoice = resolveEdgeVoice(safeText, voicePref);
+    const cacheKey = `${resolvedVoice}:${safeText}`;
+
     const cachedAudio = ttsCache.get(cacheKey);
-    if (cachedAudio) {
-        return cachedAudio;
-    }
+    if (cachedAudio) return cachedAudio;
 
     if (inFlightTts.has(cacheKey)) {
         return inFlightTts.get(cacheKey);
     }
 
-    const request = {
-        input: { text: safeText },
-        voice: { languageCode: 'en-US', name: voiceName },
-        audioConfig: { audioEncoding: 'MP3' },
-    };
-
     const synthesizePromise = (async () => {
         try {
-            // 🛡️ OMNI-AUDIT FIX: [IMG-03] Timeout wrapper — reject after 10s
-            const [response] = await raceWithTimeout(
-                client.synthesizeSpeech(request),
-                TTS_TIMEOUT_MS,
-                'TTS timed out after 10s'
-            );
-
-            const audioBase64 = response.audioContent.toString('base64');
-            if (safeText.length <= MAX_CACHEABLE_TTS_CHARS) {
-                ttsCache.set(cacheKey, audioBase64);
-            }
-            return audioBase64;
-        } catch (initialError) {
-            if (isTtsAuthOrBillingError(initialError)) {
-                ttsDisabledUntil = Date.now() + TTS_BILLING_COOLDOWN_MS;
-                console.warn(`⚠️ [TTS] Google Cloud TTS disabled for 10m (billing/permission unavailable): ${initialError.message}`);
-                return null;
-            }
-            console.error("⚠️ Google TTS Generation Error (Neural2):", initialError.message);
-            if (/timed out/i.test(initialError?.message || '')) {
-                return null;
-            }
-            
-            // 🚀 DEPLOYMENT FIX: Armored Fallback to Standard tier if Neural2 throws 403 or quota error
+            let audioPayload = null;
             try {
-                console.warn(`⚠️ [TTS] Attempting fallback to Standard tier...`);
-                let fallbackVoiceName = 'en-US-Standard-F';
-                if (voicePref === 'male') fallbackVoiceName = 'en-US-Standard-D';
-                
-                const fallbackRequest = {
-                    input: { text: safeText },
-                    voice: { languageCode: 'en-US', name: fallbackVoiceName },
-                    audioConfig: { audioEncoding: 'MP3' },
-                };
-                
-                const [fallbackResponse] = await raceWithTimeout(
-                    client.synthesizeSpeech(fallbackRequest),
-                    TTS_TIMEOUT_MS,
-                    'TTS fallback timed out after 10s'
-                );
-                
-                console.log(`✅ [TTS] Standard fallback succeeded.`);
-                const audioBase64 = fallbackResponse.audioContent.toString('base64');
-                if (safeText.length <= MAX_CACHEABLE_TTS_CHARS) {
-                    ttsCache.set(cacheKey, audioBase64);
+                audioPayload = await synthesizeWithEdgeTts(safeText, voicePref);
+            } catch (edgeErr) {
+                console.warn(`⚠️ [TTS] Edge Neural failed (${edgeErr.message}) — trying free fallback...`);
+                audioPayload = await synthesizeWithGroqOrpheus(safeText, voicePref);
+                if (!audioPayload) {
+                    audioPayload = await synthesizeWithGoogleTts(safeText, voicePref);
                 }
-                return audioBase64;
-            } catch (fallbackError) {
-                console.error("❌ Google TTS Fallback Error (Standard):", fallbackError.message);
-                return null;
             }
+
+            if (audioPayload && safeText.length <= MAX_CACHEABLE_TTS_CHARS) {
+                ttsCache.set(cacheKey, audioPayload);
+            }
+            return audioPayload;
         } finally {
             inFlightTts.delete(cacheKey);
         }
@@ -163,4 +277,88 @@ export const generateSpeech = async (text, voicePref = 'female') => {
 
     inFlightTts.set(cacheKey, synthesizePromise);
     return synthesizePromise;
+};
+
+/**
+ * Splits text into small, natural sentence chunks so TTS chunk 0 plays
+ * rapidly while subsequent sentences synthesize in parallel.
+ */
+export const splitTextForStreamingTTS = (text) => {
+    const cleaned = sanitizeForSpeech(text);
+    if (!cleaned) return [];
+
+    const rawSentences = cleaned
+        .split(/(?<=[.!?])\s+|\n+/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+
+    if (rawSentences.length === 0) return [cleaned];
+
+    const chunks = [];
+    let current = '';
+    const MAX_CHUNKS = 10;
+
+    for (const sentence of rawSentences) {
+        const maxLen = chunks.length === 0 ? 140 : 280;
+        if (!current) {
+            current = sentence;
+        } else if (current.length + 1 + sentence.length <= maxLen || chunks.length >= MAX_CHUNKS - 1) {
+            current = `${current} ${sentence}`;
+        } else {
+            chunks.push(current);
+            current = sentence;
+        }
+    }
+    if (current) chunks.push(current);
+
+    return chunks;
+};
+
+/**
+ * Synthesizes sentence chunks with 2-way lookahead prefetch and emits
+ * audio_chunk callbacks strictly in sentence order.
+ */
+export const streamSpeechChunks = async (text, voicePref = 'female', onChunk, shouldAbort) => {
+    const chunks = splitTextForStreamingTTS(text);
+    const total = chunks.length;
+    if (total === 0) return { streamedCount: 0, total: 0 };
+
+    const tasks = new Array(total);
+    const startChunk = (idx) => {
+        if (idx >= total || tasks[idx] || shouldAbort?.()) return;
+        tasks[idx] = generateSpeech(chunks[idx], voicePref).catch(() => null);
+    };
+
+    // Prefetch first two chunks immediately for low-latency gapless playback
+    startChunk(0);
+    startChunk(1);
+
+    const totalChars = chunks.join(' ').length;
+    let cursor = 0;
+    let streamedCount = 0;
+    for (let i = 0; i < total; i++) {
+        const chunkText = chunks[i];
+        const startChar = cursor;
+        const endChar = startChar + chunkText.length;
+        cursor = endChar + 1;
+
+        if (shouldAbort?.()) break;
+        startChunk(i + 2);
+        const audio = await tasks[i];
+        if (shouldAbort?.()) break;
+        if (audio) {
+            await onChunk?.({
+                audio,
+                index: i,
+                total,
+                chunkText,
+                startChar,
+                endChar,
+                totalChars,
+            });
+            streamedCount += 1;
+        }
+    }
+
+    return { streamedCount, total };
 };

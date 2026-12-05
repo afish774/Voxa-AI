@@ -23,13 +23,15 @@ function NavPill({ theme }) {
     );
 }
 
-function SettingsDropdown({ theme, isDark, onToggleTheme, onClose, onOpenModal, onLogout }) {
+function SettingsDropdown({ theme, isDark, onToggleTheme, onClose, onOpenModal, onOpenGuide, canInstallPwa, onInstallPwa, onLogout }) {
     const items = [
         { label: isDark ? "Light Mode" : "Dark Mode", action: onToggleTheme },
         { label: "Profile Setup", action: () => onOpenModal("profile") },
-        { label: "Chat History", action: () => onOpenModal("history") },
+        { label: "Threads & History", action: () => onOpenModal("history") },
         { label: "Core Memories (Brain)", action: () => onOpenModal("brain") },
-        { label: "Voice Personalization", action: () => onOpenModal("personalization") },
+        { label: "Voice & AI Modes", action: () => onOpenModal("personalization") },
+        { label: "Quick Guide", action: () => onOpenGuide?.() },
+        ...(canInstallPwa ? [{ label: "Install Voxa App", action: () => onInstallPwa?.() }] : []),
         { label: "Submit Feedback", action: () => onOpenModal("feedback") },
         { label: "Contact Support", action: () => onOpenModal("support") },
         { label: "Logout", action: () => { onLogout(); onClose(); }, danger: true },
@@ -47,7 +49,7 @@ function SettingsDropdown({ theme, isDark, onToggleTheme, onClose, onOpenModal, 
     );
 }
 
-const Navbar = memo(function Navbar({ theme, isDark, onToggleTheme, ribbonSplit, isAppMuted, isCameraMode, onOpenModal, activeModal, onLogout }) {
+const Navbar = memo(function Navbar({ theme, isDark, onToggleTheme, ribbonSplit, isAppMuted, isCameraMode, onOpenModal, onOpenGuide, canInstallPwa, onInstallPwa, activeModal, onLogout }) {
     const [settingsOpen, setSettingsOpen] = useState(false);
     const [hoveredTab, setHoveredTab] = useState(null);
     const settingsRef = useRef(null);
@@ -64,8 +66,8 @@ const Navbar = memo(function Navbar({ theme, isDark, onToggleTheme, ribbonSplit,
     return (
         <div style={{ position: "fixed", top: "clamp(16px, 3vh, 24px)", left: 0, right: 0, zIndex: 100, display: "flex", justifyContent: "center", pointerEvents: "none" }}>
             <motion.nav initial={false} animate={{ width: isExpanded ? "auto" : 44, background: isAppMuted ? "rgba(0,0,0,0.6)" : theme.navBg, borderColor: isAppMuted ? "rgba(255,255,255,0.15)" : theme.navBorder }} transition={{ duration: 0.5, ease: [0.16, 1, 0.3, 1] }} style={{ height: 44, borderRadius: 22, display: "flex", alignItems: "center", pointerEvents: isAppMuted ? "none" : "auto", backdropFilter: "blur(28px) saturate(195%)", WebkitBackdropFilter: "blur(28px) saturate(195%)", boxShadow: isDark ? "inset 0 1px 0.5px rgba(255,255,255,0.26), 0 14px 36px rgba(0,0,0,0.45)" : "inset 0 1px 0.5px rgba(255,255,255,0.92), 0 14px 34px -10px rgba(15,23,42,0.14), 0 0 0 0.5px rgba(15,23,42,0.06)", borderStyle: "solid", borderWidth: 1, overflow: isSettingsOpen ? "visible" : "hidden" }}>
-                <div style={{ display: "flex", alignItems: "center", width: "max-content", padding: "0 8px" }}>
-                    <div style={{ width: 28, height: 28, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}><VoxaLogo /></div>
+                <div style={{ display: "flex", alignItems: "center", width: "max-content", padding: "0 7px" }}>
+                    <div style={{ width: 28, height: 28, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}><VoxaLogo size={28} isDark={isDark} /></div>
                     <motion.div animate={{ opacity: isExpanded ? 1 : 0 }} transition={{ duration: 0.3 }} style={{ display: "flex", alignItems: "center", pointerEvents: isExpanded ? "auto" : "none" }}>
                         <span style={{ fontSize: 15, fontWeight: 700, letterSpacing: "-0.01em", color: theme.text, whiteSpace: "nowrap", paddingLeft: 10, paddingRight: 10 }}>Voxa</span>
                         <div style={{ width: 1, height: 16, background: theme.navBorder, margin: "0 12px" }} />
@@ -75,7 +77,7 @@ const Navbar = memo(function Navbar({ theme, isDark, onToggleTheme, ribbonSplit,
                             <div ref={settingsRef} style={{ position: "relative" }}>
                                 {hoveredTab === "settings" && <NavPill theme={theme} />}
                                 <button style={navBtnStyle(isSettingsOpen || hoveredTab === "settings")} onClick={() => setSettingsOpen(prev => !prev)} onMouseEnter={() => setHoveredTab("settings")}>Settings ▾</button>
-                                <AnimatePresence>{isSettingsOpen && <SettingsDropdown theme={theme} isDark={isDark} onToggleTheme={onToggleTheme} onClose={() => setSettingsOpen(false)} onOpenModal={onOpenModal} onLogout={onLogout} />}</AnimatePresence>
+                                <AnimatePresence>{isSettingsOpen && <SettingsDropdown theme={theme} isDark={isDark} onToggleTheme={onToggleTheme} onClose={() => setSettingsOpen(false)} onOpenModal={onOpenModal} onOpenGuide={onOpenGuide} canInstallPwa={canInstallPwa} onInstallPwa={onInstallPwa} onLogout={onLogout} />}</AnimatePresence>
                             </div>
                         </div>
                     </motion.div>

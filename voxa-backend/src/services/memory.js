@@ -1,6 +1,13 @@
 import mongoose from 'mongoose';
-import { pipeline } from '@xenova/transformers';
 import { LRUCache } from 'lru-cache';
+
+const isLocalEmbeddingsEnabled = () => {
+    const raw = String(process.env.ENABLE_LOCAL_EMBEDDINGS || '').trim().toLowerCase();
+    if (raw === 'true' || raw === '1') return true;
+    if (raw === 'false' || raw === '0') return false;
+    // Render Free Tier enforces a 512 MB RAM cap; default OFF on Render unless explicitly enabled
+    return process.env.RENDER !== 'true';
+};
 
 const embeddingCache = new LRUCache({
     max: 256,
@@ -23,7 +30,8 @@ class EmbeddingPipeline {
         if (this._instance) return this._instance;
 
         if (!this._initPromise) {
-            this._initPromise = pipeline('feature-extraction', 'Xenova/all-MiniLM-L6-v2')
+            this._initPromise = import('@xenova/transformers')
+                .then(({ pipeline }) => pipeline('feature-extraction', 'Xenova/all-MiniLM-L6-v2'))
                 .then((loadedPipeline) => {
                     this._instance = loadedPipeline;
                     this._initPromise = null;
@@ -41,9 +49,16 @@ class EmbeddingPipeline {
     }
 }
 
-export const warmUpEmbeddings = () => EmbeddingPipeline.getInstance().catch(() => null);
+export const warmUpEmbeddings = () => {
+    if (!isLocalEmbeddingsEnabled()) {
+        console.log('ℹ️ [Memory] Local ONNX embeddings disabled (RAM-safe mode) — using lightweight recency & dedup memory.');
+        return Promise.resolve(null);
+    }
+    return EmbeddingPipeline.getInstance().catch(() => null);
+};
 
 export const generateEmbedding = async (text) => {
+    if (!isLocalEmbeddingsEnabled()) return [];
     const key = String(text || '').trim();
     const cached = key ? embeddingCache.get(key) : undefined;
     if (cached) return cached;
@@ -87,7 +102,7 @@ export const Message = mongoose.model('Message', messageSchema);
 const factSchema = new mongoose.Schema({
     user: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
     fact: String,
-    embedding: { type: [Number], required: true },
+    embedding: { type: [Number], default: [] },
     timestamp: { type: Date, default: Date.now },
 });
 factSchema.index({ user: 1, timestamp: -1 });
@@ -110,7 +125,7 @@ export const getChatHistory = async (userId) => {
         const history = await Message.find({ user: userId })
             .select('role text timestamp')
             .sort({ timestamp: -1 })
-            .limit(4)
+            .limit(10)
             .lean();
         return history.reverse();
     } catch (err) {
@@ -143,9 +158,10 @@ export const saveFact = async (userId, extractedFact) => {
         // 🛠️ AUDIT FIX: Hard OOM boundary protection. 
         // Xenova pipelines process in-RAM. An excessively long string will crash Node.
         const safeFact = extractedFact.substring(0, 512).trim();
-        const embedding = await generateEmbedding(safeFact);
+        const useVector = isLocalEmbeddingsEnabled() && !vectorSearchUnsupported;
+        const embedding = useVector ? await generateEmbedding(safeFact) : [];
 
-        if (vectorSearchUnsupported) {
+        if (!useVector || embedding.length === 0) {
             const exists = await Fact.findOne({ user: userId, fact: safeFact }).select('_id').lean();
             if (exists) return;
         } else {
@@ -190,17 +206,46 @@ export const saveFact = async (userId, extractedFact) => {
             }
         }
 
-        await Fact.create({ user: userId, fact: safeFact, embedding });
+        const created = await Fact.create({ user: userId, fact: safeFact, embedding });
         console.log(`💾 [Memory] Vector embedded & saved: "${safeFact.substring(0, 80)}"`);
+        return { id: created._id.toString(), fact: created.fact };
     } catch (err) {
         console.error('Fact Save Error:', err);
+        return null;
+    }
+};
+
+export const getLatestFacts = async (userId, limit = 8) => {
+    try {
+        const docs = await Fact.find({ user: userId })
+            .select('_id fact timestamp')
+            .sort({ timestamp: -1 })
+            .limit(limit)
+            .lean();
+        return docs.map((d) => ({ id: d._id.toString(), fact: d.fact, timestamp: d.timestamp }));
+    } catch {
+        return [];
+    }
+};
+
+export const deleteLatestFact = async (userId) => {
+    try {
+        const latest = await Fact.findOne({ user: userId })
+            .sort({ timestamp: -1 })
+            .select('_id fact')
+            .lean();
+        if (!latest) return null;
+        await Fact.deleteOne({ _id: latest._id, user: userId });
+        return { id: latest._id.toString(), fact: latest.fact };
+    } catch {
+        return null;
     }
 };
 
 export const getRelevantFacts = async (userId, query) => {
     try {
         if (!query || typeof query !== 'string' || !query.trim()) return [];
-        if (vectorSearchUnsupported) {
+        if (!isLocalEmbeddingsEnabled() || vectorSearchUnsupported) {
             const fallbackFacts = await Fact.find({ user: userId })
                 .select('fact')
                 .sort({ timestamp: -1 })

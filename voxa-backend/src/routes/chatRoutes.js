@@ -3,7 +3,9 @@ import rateLimit from 'express-rate-limit'; // 🛠️ AUDIT FIX: [SEC-02] run `
 import { generateAIResponse } from '../services/llm.js';
 import { executeCommand } from '../services/system.js';
 import { Message } from '../services/memory.js';
-import { generateSpeech } from '../services/tts.js';
+import { generateSpeech, streamSpeechChunks } from '../services/tts.js';
+import { loadGroqKeys, classifyKeyError } from '../services/groqPool.js';
+import { extractDocumentText } from '../utils/docExtractor.js';
 import { protect } from '../middleware/authMiddleware.js';
 
 const router = express.Router();
@@ -146,6 +148,172 @@ router.get('/history', protect, async (req, res) => {
     }
 });
 
+// 🧹 DELETE /api/chat/history/today — Privacy shortcut to erase today's chat messages
+router.delete('/history/today', protect, async (req, res) => {
+    try {
+        const startOfToday = new Date();
+        startOfToday.setHours(0, 0, 0, 0);
+        const result = await Message.deleteMany({
+            user: req.user._id,
+            timestamp: { $gte: startOfToday },
+        });
+        res.json({ success: true, deletedCount: result.deletedCount || 0 });
+    } catch (error) {
+        console.error('Clear Today History Error:', error);
+        res.status(500).json({ error: "Failed to clear today's chat history" });
+    }
+});
+
+// ============================================================================
+// 🔊 ROUTE: POST /api/chat/tts-preview — Free Neural Voice Sample Preview
+// ============================================================================
+
+const VOICE_PREVIEW_SAMPLES = {
+    female: "Hi, I'm Nova. Ready whenever you are.",
+    male: "Hey, I'm Orion. How can I help you today?",
+    british: "Hello, I'm Jarvis. All systems are ready.",
+    indian: "Hi, I'm Aanya. Ask me anything you need.",
+};
+
+router.post('/tts-preview', protect, chatLimiter, async (req, res) => {
+    try {
+        const requested = String(req.body?.voice || 'female').toLowerCase().trim();
+        const voice = Object.prototype.hasOwnProperty.call(VOICE_PREVIEW_SAMPLES, requested)
+            ? requested
+            : 'female';
+        const sampleText = VOICE_PREVIEW_SAMPLES[voice];
+        const audio = await generateSpeech(sampleText, voice);
+        return res.json({ voice, text: sampleText, audio: audio || null });
+    } catch (error) {
+        console.error('TTS Preview Error:', error.message);
+        return res.status(500).json({ error: 'Failed to generate voice preview.' });
+    }
+});
+
+// ============================================================================
+// 🎙️ ROUTE: POST /api/chat/transcribe — Free Universal Groq Whisper STT
+// ============================================================================
+
+const WHISPER_MIME_EXT = {
+    'audio/webm': 'webm',
+    'audio/mp4': 'm4a',
+    'audio/x-m4a': 'm4a',
+    'audio/ogg': 'ogg',
+    'audio/wav': 'wav',
+    'audio/mpeg': 'mp3',
+};
+
+let whisperKeyRr = 0;
+
+router.post('/transcribe', protect, chatLimiter, async (req, res) => {
+    try {
+        const { audioBase64, mimeType, language } = req.body || {};
+        if (!audioBase64 || typeof audioBase64 !== 'string') {
+            return res.status(400).json({ error: 'Audio payload is required.' });
+        }
+
+        const dataUriMatch = audioBase64.match(/^data:([^;]+);base64,(.+)$/);
+        const rawBase64 = dataUriMatch ? dataUriMatch[2] : audioBase64;
+        const rawMime = (mimeType || dataUriMatch?.[1] || 'audio/webm').split(';')[0].trim().toLowerCase();
+        const ext = WHISPER_MIME_EXT[rawMime] || 'webm';
+
+        const audioBuffer = Buffer.from(rawBase64, 'base64');
+        const MAX_AUDIO_BYTES = 6 * 1024 * 1024;
+        if (!audioBuffer.length || audioBuffer.length > MAX_AUDIO_BYTES) {
+            return res.status(400).json({ error: 'Audio must be between 1 byte and 6MB.' });
+        }
+
+        const keys = loadGroqKeys();
+        if (keys.length === 0) {
+            return res.status(503).json({ error: 'Speech transcription service is not configured.' });
+        }
+
+        const startOffset = whisperKeyRr % keys.length;
+        whisperKeyRr = (whisperKeyRr + 1) % keys.length;
+        let lastErrorMsg = 'Transcription failed';
+
+        for (let attempt = 0; attempt < keys.length; attempt++) {
+            const key = keys[(startOffset + attempt) % keys.length];
+            const form = new FormData();
+            form.append('file', new Blob([audioBuffer], { type: rawMime }), `speech.${ext}`);
+            form.append('model', 'whisper-large-v3-turbo');
+            form.append('response_format', 'json');
+            if (typeof language === 'string' && /^[a-z]{2}(-[A-Z]{2})?$/i.test(language.trim())) {
+                form.append('language', language.trim().slice(0, 2).toLowerCase());
+            }
+
+            try {
+                const upstream = await fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
+                    method: 'POST',
+                    headers: { Authorization: `Bearer ${key}` },
+                    body: form,
+                    signal: AbortSignal.timeout(15000),
+                });
+
+                if (upstream.ok) {
+                    const data = await upstream.json();
+                    return res.json({ text: String(data.text || '').trim() });
+                }
+
+                const errBody = await upstream.text().catch(() => '');
+                lastErrorMsg = `Whisper HTTP ${upstream.status}`;
+                const classified = classifyKeyError({ status: upstream.status, message: errBody });
+                if (!classified.shouldRotate) {
+                    return res.status(upstream.status >= 400 && upstream.status < 500 ? 400 : 502).json({
+                        error: 'Could not transcribe audio cleanly.',
+                    });
+                }
+            } catch (fetchErr) {
+                lastErrorMsg = fetchErr.message;
+            }
+        }
+
+        return res.status(502).json({ error: `Speech transcription unavailable (${lastErrorMsg}).` });
+    } catch (error) {
+        console.error('❌ Transcribe Route Error:', error);
+        return res.status(500).json({ error: 'Failed to transcribe audio.' });
+    }
+});
+
+// ============================================================================
+// 📄 ROUTE: POST /api/chat/extract-doc — Free Zero-Dependency PDF/Text Extractor
+// ============================================================================
+
+router.post('/extract-doc', protect, chatLimiter, async (req, res) => {
+    try {
+        const { fileName = 'document.txt', mimeType = '', fileBase64 } = req.body || {};
+        if (!fileBase64 || typeof fileBase64 !== 'string') {
+            return res.status(400).json({ error: 'Document payload is required.' });
+        }
+
+        const dataUriMatch = fileBase64.match(/^data:([^;]+);base64,(.+)$/);
+        const rawBase64 = dataUriMatch ? dataUriMatch[2] : fileBase64;
+        const resolvedMime = mimeType || dataUriMatch?.[1] || '';
+
+        const buffer = Buffer.from(rawBase64, 'base64');
+        const MAX_DOC_BYTES = 4 * 1024 * 1024;
+        if (!buffer.length || buffer.length > MAX_DOC_BYTES) {
+            return res.status(400).json({ error: 'Document must be under 4MB.' });
+        }
+
+        const extracted = extractDocumentText({ fileName, mimeType: resolvedMime, buffer });
+        if (!extracted) {
+            return res.status(422).json({
+                error: 'Could not extract selectable text from this file (scanned image PDFs can be uploaded as a screenshot).',
+            });
+        }
+
+        return res.json({
+            fileName: String(fileName).slice(0, 120),
+            text: extracted,
+            charCount: extracted.length,
+        });
+    } catch (error) {
+        console.error('❌ Document Extract Error:', error);
+        return res.status(500).json({ error: 'Failed to read document.' });
+    }
+});
+
 // ============================================================================
 // 💬 ROUTE: POST /api/chat  — Server-Sent Events (SSE) Streaming Route
 // ============================================================================
@@ -184,7 +352,7 @@ router.post('/', protect, chatLimiter, async (req, res) => {
     };
 
     try {
-        const { prompt, image, voice, mood } = req.body || {};
+        const { prompt, image, voice, mood, mode, documentContext } = req.body || {};
 
         if (prompt !== undefined && prompt !== null && typeof prompt !== 'string') {
             sendStreamEvent('error', { text: 'Invalid prompt format' });
@@ -230,17 +398,28 @@ router.post('/', protect, chatLimiter, async (req, res) => {
             if (commandResponse) {
                 sendStreamEvent('text', { text: commandResponse });
 
-                const [audio] = await Promise.all([
-                    generateSpeech(commandResponse, voice || 'female'),
+                await Promise.all([
+                    streamSpeechChunks(
+                        commandResponse,
+                        voice || 'female',
+                        ({ audio, index, total, chunkText, startChar, endChar, totalChars }) => {
+                            sendStreamEvent('audio_chunk', {
+                                audio,
+                                index,
+                                total,
+                                chunkText,
+                                startChar,
+                                endChar,
+                                totalChars,
+                            });
+                        },
+                        () => clientDisconnected || res.writableEnded
+                    ),
                     persistMessages([
                         { user: req.user._id, role: 'user', text: logPrompt, timestamp: userMsgTimestamp },
                         { user: req.user._id, role: 'ai', text: commandResponse, timestamp: new Date() },
                     ]),
                 ]);
-
-                if (audio) {
-                    sendStreamEvent('audio', { audio });
-                }
 
                 return safeEnd();
             }
@@ -255,7 +434,14 @@ router.post('/', protect, chatLimiter, async (req, res) => {
             (statusMessage) => {
                 sendStreamEvent('status', { text: statusMessage });
             },
-            mood
+            mood,
+            mode || 'default',
+            (savedMemory) => {
+                if (savedMemory?.id && savedMemory?.fact) {
+                    sendStreamEvent('memory', { id: savedMemory.id, fact: savedMemory.fact });
+                }
+            },
+            documentContext || null
         );
 
         if (aiResponse.error) {
@@ -266,41 +452,36 @@ router.post('/', protect, chatLimiter, async (req, res) => {
             return safeEnd();
         }
 
-        // ⚡ INSTANT TEXT + CARD DELIVERY — audio and DB persistence run in parallel below
+        // ⚡ INSTANT TEXT + CARD DELIVERY — sentence-streamed neural audio and DB persistence run in parallel below
         sendStreamEvent('text', { text: aiResponse.text, card: aiResponse.card });
 
-        const [base64Audio] = await Promise.all([
-            generateSpeech(aiResponse.text, voice || 'female'),
+        const [{ streamedCount }] = await Promise.all([
+            streamSpeechChunks(
+                aiResponse.text,
+                voice || 'female',
+                ({ audio, index, total, chunkText, startChar, endChar, totalChars }) => {
+                    sendStreamEvent('audio_chunk', {
+                        audio,
+                        index,
+                        total,
+                        chunkText,
+                        startChar,
+                        endChar,
+                        totalChars,
+                    });
+                },
+                () => clientDisconnected || res.writableEnded
+            ),
             persistMessages([
                 { user: req.user._id, role: 'user', text: logPrompt, timestamp: userMsgTimestamp },
                 { user: req.user._id, role: 'ai', text: aiResponse.text, timestamp: new Date() },
             ]),
         ]);
 
-        // 🛠️ AUDIT FIX: [ERR-01] — Null audio guard
-        //
-        // BEFORE: `sendStreamEvent('audio', { audio: base64Audio })` fired
-        // unconditionally. When Google TTS threw an error, `generateSpeech`
-        // returned null, and the frontend received `{ type: "audio", audio: null }`.
-        // The onAudio handler then tried to set audioPlayer.src to the string
-        // "data:audio/mpeg;base64,null" — an invalid URL that throws a MediaError
-        // and, crucially, never fires the `onEnded` event that drives
-        // `triggerVoiceContinuation()`. This silently froze the voice loop,
-        // leaving the microphone permanently disabled until the user refreshed.
-        //
-        // AFTER: The audio event is suppressed entirely when TTS fails. The
-        // frontend's onAudio handler is simply never called, so the `else`
-        // branch in App.jsx (`else { triggerVoiceContinuation(); }`) fires
-        // correctly, restoring microphone listening as expected.
-        if (base64Audio) {
-            sendStreamEvent('audio', { audio: base64Audio });
-        } else {
-            // TTS failed — log it but let the stream end cleanly.
-            // The frontend handles the missing audio event gracefully via
-            // the else-branch in its onAudio callback.
+        if (streamedCount === 0) {
             console.warn(
-                `⚠️ [Chat] TTS generation returned null for user [${req.user.name}] — ` +
-                `audio event suppressed. Voice continuation will fire via missing onAudio.`
+                `⚠️ [Chat] Streaming TTS returned 0 chunks for user [${req.user.name}] — ` +
+                `browser SpeechSynthesis fallback will fire automatically.`
             );
         }
 
