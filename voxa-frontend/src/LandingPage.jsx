@@ -1,12 +1,14 @@
 import React, { Suspense, lazy, memo, useCallback, useEffect, useState, useRef } from "react";
-import { MotionConfig, motion, AnimatePresence, useScroll, useTransform, useMotionTemplate, useMotionValue, useSpring, useMotionValueEvent } from "framer-motion";
+import { MotionConfig, LayoutGroup, motion, AnimatePresence, useScroll, useTransform, useMotionTemplate, useMotionValue, useSpring, useMotionValueEvent } from "framer-motion";
 import { PHASES } from "./config/constants";
 import WaveCanvas from "./components/visuals/WaveCanvas";
+import { VoxaLogo } from "./components/icons/Icons";
 
 const TabletMockup3D = lazy(() => import("./components/visuals/TabletMockup3D"));
 
 const HERO_VIDEOS = [
-    { webm: "/videos/hero-demo.webm", mp4: "/videos/hero-demo.mp4", label: "Voxa Live Experience" },
+    { webm: "/videos/LIGHTTHEME.webm", mp4: "/videos/LIGHTTHEME.mp4", label: "Voxa Live Experience (Light)" },
+    { webm: "/videos/darktheme.webm", mp4: "/videos/darktheme.mp4", label: "Voxa Live Experience (Dark)" },
 ];
 
 const TIMELINE_VIDEOS = [
@@ -100,14 +102,6 @@ const DARK_PALETTE = {
     meshBottomTint: "radial-gradient(circle, rgba(219, 39, 119, 0.12) 0%, rgba(219, 39, 119, 0.04) 38%, rgba(6,6,11,0) 70%)",
     ribbonOpacity: 0.38,
 };
-
-const VoxaLogo = ({ size = 28, color = "#7c3aed" }) => (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-        <rect x="3" y="8" width="3" height="8" rx="1.5" fill={color} />
-        <rect x="10.5" y="4" width="3" height="16" rx="1.5" fill={color} />
-        <rect x="18" y="9" width="3" height="6" rx="1.5" fill={color} />
-    </svg>
-);
 
 const IconMic = () => <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" /><path d="M19 10v2a7 7 0 0 1-14 0v-2" /><line x1="12" y1="19" x2="12" y2="22" /></svg>;
 const IconBrain = () => <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M9.5 2A2.5 2.5 0 0 1 12 4.5v15a2.5 2.5 0 0 1-4.96.44 2.5 2.5 0 0 1-2.96-3.08 3 3 0 0 1-.34-5.58 2.5 2.5 0 0 1 1.32-4.24 2.5 2.5 0 0 1 1.98-3A2.5 2.5 0 0 1 9.5 2Z" /><path d="M14.5 2A2.5 2.5 0 0 0 12 4.5v15a2.5 2.5 0 0 0 4.96.44 2.5 2.5 0 0 0 2.96-3.08 3 3 0 0 0 .34-5.58 2.5 2.5 0 0 0-1.32-4.24 2.5 2.5 0 0 0-1.98-3A2.5 2.5 0 0 0 14.5 2Z" /></svg>;
@@ -714,10 +708,8 @@ const UnifiedModelsVisualizer = memo(function UnifiedModelsVisualizer({ palette,
             <div className="voxa-float-c" style={{ position: "absolute", bottom: "10%", right: "16%", width: "clamp(38px, 9vw, 52px)", height: "clamp(38px, 9vw, 52px)", background: palette.orbChipBg, backdropFilter: "blur(10px)", borderRadius: "50%", display: "flex", alignItems: "center", justifyContent: "center", boxShadow: palette.orbChipShadow, zIndex: 5 }}>
                 <img src="https://cdn.simpleicons.org/googlegemini/8E75B2" alt="Google Gemini" loading="lazy" decoding="async" style={{ width: "45%", height: "45%" }} />
             </div>
-            <motion.div whileHover={{ scale: 1.015 }} transition={springConfig} style={{ position: "relative", zIndex: 10, width: "clamp(54px, 13vw, 80px)", height: "clamp(54px, 13vw, 80px)", background: palette.gradient, borderRadius: "20px", display: "flex", alignItems: "center", justifyContent: "center", boxShadow: "0 20px 40px -10px rgba(124, 58, 237, 0.45), inset 0 2px 4px rgba(255,255,255,0.3)", transform: "rotate(45deg)" }}>
-                <div style={{ transform: "rotate(-45deg)" }}>
-                    <VoxaLogo size={28} color="#ffffff" />
-                </div>
+            <motion.div whileHover={{ scale: 1.03 }} transition={springConfig} style={{ position: "relative", zIndex: 10, width: "clamp(64px, 14vw, 88px)", height: "clamp(64px, 14vw, 88px)", display: "flex", alignItems: "center", justifyContent: "center", filter: "drop-shadow(0 18px 34px rgba(14, 165, 233, 0.28))" }}>
+                <VoxaLogo size="100%" isDark={isDark} style={{ width: "100%", height: "100%" }} />
             </motion.div>
         </div>
     );
@@ -770,11 +762,22 @@ const faqs = [
     { q: "Do I need to install anything?", a: "No installation is required. Voxa AI runs beautifully in any modern web browser across your desktop, tablet, or mobile devices." },
 ];
 
-const SplitPaneFAQ = memo(function SplitPaneFAQ({ palette }) {
+const SplitPaneFAQ = memo(function SplitPaneFAQ({ palette, isDark }) {
     const [activeIndex, setActiveIndex] = useState(0);
+    const activeFaq = faqs[activeIndex] || faqs[0];
+
+    const handleKeyDown = (e, idx) => {
+        if (e.key === "ArrowDown" || e.key === "ArrowRight") {
+            e.preventDefault();
+            setActiveIndex((idx + 1) % faqs.length);
+        } else if (e.key === "ArrowUp" || e.key === "ArrowLeft") {
+            e.preventDefault();
+            setActiveIndex((idx - 1 + faqs.length) % faqs.length);
+        }
+    };
 
     return (
-        <section id="faqs" style={{ padding: "clamp(64px, 9vh, 148px) clamp(16px, 5vw, 24px)", background: palette.faqSectionBg, position: "relative", zIndex: 10, overflow: "hidden", borderTop: `1px solid ${palette.border}`, contain: "layout paint style" }}>
+        <section id="faqs" style={{ padding: "clamp(64px, 9vh, 148px) clamp(16px, 5vw, 24px)", background: palette.faqSectionBg, position: "relative", zIndex: 10, overflowX: "clip", borderTop: `1px solid ${palette.border}` }}>
             <div style={{ position: "absolute", top: "10%", left: "-15%", width: "60vw", height: "60vw", background: "radial-gradient(circle, rgba(124, 58, 237, 0.06) 0%, rgba(124, 58, 237, 0.015) 40%, transparent 70%)", pointerEvents: "none" }} />
             <div style={{ maxWidth: 1200, margin: "0 auto", position: "relative", zIndex: 10 }}>
                 <div style={{ marginBottom: "clamp(32px, 6vw, 80px)" }}>
@@ -782,26 +785,123 @@ const SplitPaneFAQ = memo(function SplitPaneFAQ({ palette }) {
                     <p style={{ fontSize: "clamp(16px, 4vw, 22px)", color: palette.textMuted, lineHeight: 1.5, letterSpacing: "-0.01em", fontWeight: 400 }}>Explore common questions about how Voxa AI works.</p>
                 </div>
                 <div className="faq-grid">
-                    <div style={{ minWidth: 0, display: "flex", flexDirection: "column", gap: 8, position: "relative" }}>
-                        {faqs.map((faq, idx) => {
-                            const isActive = activeIndex === idx;
-                            return (
-                                <button key={idx} onClick={() => setActiveIndex(idx)} style={{ width: "100%", textAlign: "left", padding: "clamp(15px, 3vw, 26px)", borderRadius: 20, border: "none", background: "transparent", color: isActive ? palette.textMain : palette.textFaint, fontSize: "clamp(15px, 2.2vw, 18px)", fontWeight: isActive ? 600 : 500, cursor: "pointer", transition: "color 0.25s ease", position: "relative", zIndex: 2, outline: "none", WebkitTapHighlightColor: "transparent" }}>
-                                    {isActive && <motion.div layoutId="faq-bg" style={{ position: "absolute", inset: 0, background: palette.faqActiveBg, backdropFilter: "blur(26px) saturate(185%)", WebkitBackdropFilter: "blur(26px) saturate(185%)", borderRadius: 20, zIndex: -1, border: `1px solid ${palette.border}`, boxShadow: palette.cardShadow }} transition={springConfig} />}
-                                    <span style={{ position: "relative", zIndex: 2, display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12 }}>
-                                        {faq.q}
-                                        {isActive && <motion.div layoutId="faq-dot" style={{ minWidth: 8, minHeight: 8, borderRadius: "50%", background: palette.primary, boxShadow: "0 0 10px rgba(124, 58, 237, 0.45)" }} transition={springConfig} />}
-                                    </span>
-                                </button>
-                            );
-                        })}
-                    </div>
-                    <div style={{ minWidth: 0, position: "relative", minHeight: "auto", background: palette.faqCardBg, backdropFilter: "blur(26px) saturate(185%)", WebkitBackdropFilter: "blur(26px) saturate(185%)", borderRadius: "clamp(24px, 4vw, 36px)", padding: "clamp(24px, 5vw, 56px)", border: `1px solid ${palette.border}`, boxShadow: palette.cardShadow }}>
-                        <AnimatePresence mode="wait">
-                            <motion.div key={activeIndex} initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -12 }} transition={{ duration: 0.25, ease: customEase }}>
-                                <div style={{ color: palette.primary, marginBottom: "clamp(18px, 4vw, 28px)", background: palette.iconBoxBg, border: `1px solid ${palette.iconBoxBorder}`, width: "clamp(44px, 10vw, 56px)", height: "clamp(44px, 10vw, 56px)", borderRadius: 16, display: "flex", alignItems: "center", justifyContent: "center" }}><IconBrain /></div>
-                                <h3 style={{ fontSize: "clamp(20px, 3.2vw, 32px)", fontWeight: 700, color: palette.textMain, margin: "0 0 16px 0", letterSpacing: "-0.03em" }}>{faqs[activeIndex].q}</h3>
-                                <p style={{ fontSize: "clamp(15px, 2vw, 18px)", color: palette.textMuted, lineHeight: 1.6, fontWeight: 400 }}>{faqs[activeIndex].a}</p>
+                    <LayoutGroup id="landing-faq">
+                        <div
+                            role="tablist"
+                            aria-label="Frequently Asked Questions"
+                            style={{ minWidth: 0, display: "flex", flexDirection: "column", gap: 10, position: "relative", isolation: "isolate" }}
+                        >
+                            {faqs.map((faq, idx) => {
+                                const isActive = activeIndex === idx;
+                                return (
+                                    <button
+                                        key={faq.q}
+                                        type="button"
+                                        role="tab"
+                                        id={`faq-tab-${idx}`}
+                                        aria-selected={isActive}
+                                        aria-controls="faq-answer-panel"
+                                        onClick={() => setActiveIndex(idx)}
+                                        onKeyDown={(e) => handleKeyDown(e, idx)}
+                                        className={`faq-tab-btn ${isActive ? "is-active" : ""}`}
+                                        style={{
+                                            width: "100%",
+                                            textAlign: "left",
+                                            padding: "clamp(16px, 2.8vw, 24px)",
+                                            borderRadius: 20,
+                                            border: "none",
+                                            background: "transparent",
+                                            fontFamily: "inherit",
+                                            color: isActive ? palette.textMain : palette.textFaint,
+                                            fontSize: "clamp(15px, 2.2vw, 18px)",
+                                            fontWeight: isActive ? 600 : 500,
+                                            lineHeight: 1.4,
+                                            cursor: "pointer",
+                                            transition: "color 0.22s ease, background-color 0.22s ease",
+                                            position: "relative",
+                                            outline: "none",
+                                            WebkitTapHighlightColor: "transparent",
+                                        }}
+                                    >
+                                        {isActive && (
+                                            <motion.span
+                                                layoutId="faq-bg"
+                                                aria-hidden="true"
+                                                style={{
+                                                    position: "absolute",
+                                                    inset: 0,
+                                                    background: palette.faqActiveBg,
+                                                    backdropFilter: "blur(26px) saturate(185%)",
+                                                    WebkitBackdropFilter: "blur(26px) saturate(185%)",
+                                                    borderRadius: 20,
+                                                    zIndex: 0,
+                                                    border: `1px solid ${palette.border}`,
+                                                    boxShadow: palette.cardShadow,
+                                                    pointerEvents: "none",
+                                                }}
+                                                transition={springConfig}
+                                            />
+                                        )}
+                                        <span style={{ position: "relative", zIndex: 2, display: "flex", justifyContent: "space-between", alignItems: "center", gap: 14 }}>
+                                            <span>{faq.q}</span>
+                                            {isActive && (
+                                                <motion.span
+                                                    layoutId="faq-dot"
+                                                    aria-hidden="true"
+                                                    style={{
+                                                        width: 8,
+                                                        height: 8,
+                                                        minWidth: 8,
+                                                        minHeight: 8,
+                                                        flexShrink: 0,
+                                                        display: "inline-block",
+                                                        borderRadius: "50%",
+                                                        background: palette.primary,
+                                                        boxShadow: isDark
+                                                            ? "0 0 12px rgba(139, 92, 246, 0.7)"
+                                                            : "0 0 10px rgba(124, 58, 237, 0.45)",
+                                                    }}
+                                                    transition={springConfig}
+                                                />
+                                            )}
+                                        </span>
+                                    </button>
+                                );
+                            })}
+                        </div>
+                    </LayoutGroup>
+                    <div
+                        id="faq-answer-panel"
+                        role="tabpanel"
+                        aria-labelledby={`faq-tab-${activeIndex}`}
+                        style={{
+                            minWidth: 0,
+                            position: "relative",
+                            minHeight: "clamp(240px, 26vw, 310px)",
+                            display: "flex",
+                            flexDirection: "column",
+                            justifyContent: "center",
+                            overflow: "hidden",
+                            background: palette.faqCardBg,
+                            backdropFilter: "blur(26px) saturate(185%)",
+                            WebkitBackdropFilter: "blur(26px) saturate(185%)",
+                            borderRadius: "clamp(24px, 4vw, 36px)",
+                            padding: "clamp(24px, 5vw, 52px)",
+                            border: `1px solid ${palette.border}`,
+                            boxShadow: palette.cardShadow,
+                        }}
+                    >
+                        <AnimatePresence mode="wait" initial={false}>
+                            <motion.div
+                                key={activeIndex}
+                                initial={{ opacity: 0, y: 10 }}
+                                animate={{ opacity: 1, y: 0 }}
+                                exit={{ opacity: 0, y: -10 }}
+                                transition={{ duration: 0.2, ease: customEase }}
+                            >
+                                <div style={{ color: palette.primary, marginBottom: "clamp(18px, 4vw, 26px)", background: palette.iconBoxBg, border: `1px solid ${palette.iconBoxBorder}`, width: "clamp(44px, 10vw, 56px)", height: "clamp(44px, 10vw, 56px)", borderRadius: 16, display: "flex", alignItems: "center", justifyContent: "center" }}><IconBrain /></div>
+                                <h3 style={{ fontSize: "clamp(20px, 3.2vw, 32px)", fontWeight: 700, color: palette.textMain, margin: "0 0 16px 0", letterSpacing: "-0.03em" }}>{activeFaq.q}</h3>
+                                <p style={{ fontSize: "clamp(15px, 2vw, 18px)", color: palette.textMuted, lineHeight: 1.65, fontWeight: 400, margin: 0 }}>{activeFaq.a}</p>
                             </motion.div>
                         </AnimatePresence>
                     </div>
@@ -868,7 +968,9 @@ export default function LandingPage({ onLaunch }) {
                     .unified-feature-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: clamp(24px, 4vw, 48px); align-items: center; }
                     @media (min-width: 820px) { .unified-feature-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
                     .faq-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: clamp(24px, 4vw, 56px); align-items: start; }
-                    @media (min-width: 860px) { .faq-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr); } }
+                    @media (min-width: 860px) { .faq-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr); align-items: stretch; } }
+                    .faq-tab-btn:not(.is-active):hover { color: ${palette.textMain} !important; background-color: ${isDark ? "rgba(255, 255, 255, 0.04)" : "rgba(15, 23, 42, 0.035)"} !important; }
+                    .faq-tab-btn:focus-visible { box-shadow: 0 0 0 2px ${palette.primary}; }
                     .nav-links { display: none; gap: 36px; font-size: 15px; color: ${palette.textMuted}; font-weight: 500; }
                     @media (min-width: 768px) { .nav-links { display: flex; } }
                     .timeline-desktop-grid { display: grid; width: 100%; max-width: 1200px; margin: 0 auto; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: center; gap: clamp(28px, 4.5vw, 72px); }
@@ -906,7 +1008,7 @@ export default function LandingPage({ onLaunch }) {
                 <div style={{ position: "fixed", top: "calc(env(safe-area-inset-top, 0px) + clamp(10px, 1.8vh, 16px))", left: 0, right: 0, zIndex: 100, padding: "0 clamp(12px, 3vw, 24px)", pointerEvents: "none" }}>
                     <motion.nav initial={{ opacity: 0, y: -20 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.7, ease: customEase }} className={isDark ? "voxa-glass-nav-dark" : "voxa-glass-nav-light"} style={{ pointerEvents: "auto", width: "100%", maxWidth: 1120, margin: "0 auto", borderRadius: 999, padding: "clamp(8px, 1.2vh, 11px) clamp(12px, 2.5vw, 20px)", display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12 }}>
                         <div style={{ display: "flex", alignItems: "center", gap: 10, flexShrink: 0, paddingLeft: 4 }}>
-                            <VoxaLogo size={24} color={palette.primary} /> <span style={{ fontSize: "clamp(16px, 4vw, 18px)", fontWeight: 700, letterSpacing: "-0.03em", color: palette.textMain, whiteSpace: "nowrap" }}>Voxa AI</span>
+                            <VoxaLogo size={28} isDark={isDark} /> <span style={{ fontSize: "clamp(16px, 4vw, 18px)", fontWeight: 700, letterSpacing: "-0.03em", color: palette.textMain, whiteSpace: "nowrap" }}>Voxa AI</span>
                         </div>
                         <div className="nav-links">
                             <a href="#how-it-works" style={{ color: "inherit", textDecoration: "none", transition: "color 0.2s" }} onMouseEnter={e => e.currentTarget.style.color = palette.textMain} onMouseLeave={e => e.currentTarget.style.color = palette.textMuted}>How it Works</a>
@@ -950,7 +1052,7 @@ export default function LandingPage({ onLaunch }) {
                                 }}
                             />
                             <motion.div initial={{ opacity: 0, scale: 0.94 }} animate={{ opacity: 1, scale: 1 }} transition={{ duration: 0.7, ease: customEase }} style={{ display: "inline-flex", alignItems: "center", gap: 9, marginBottom: "clamp(12px, 2.4dvh, 26px)", padding: "6px 15px", borderRadius: 999, background: palette.badgeBg, border: `1px solid ${palette.badgeBorder}`, backdropFilter: "blur(22px) saturate(190%)", WebkitBackdropFilter: "blur(22px) saturate(190%)", boxShadow: palette.badgeShadow }}>
-                                <VoxaLogo size={14} color={palette.primary} />
+                                <VoxaLogo size={18} isDark={isDark} />
                                 <span style={{ width: 1, height: 12, background: isDark ? "rgba(255, 255, 255, 0.18)" : "rgba(15, 23, 42, 0.14)" }} />
                                 <span style={{ color: palette.textMuted, fontSize: "clamp(11.5px, 3vw, 13px)", fontWeight: 600, letterSpacing: "0.02em" }}>Your Voice-Enabled Web Assistant</span>
                             </motion.div>
@@ -982,7 +1084,7 @@ export default function LandingPage({ onLaunch }) {
                                     <TabletMockup3D
                                         orientation="landscape"
                                         videos={HERO_VIDEOS}
-                                        activeIndex={0}
+                                        activeIndex={isDark ? 1 : 0}
                                         scrollProgress={smoothHeroScroll}
                                         showShadow={false}
                                         isDark={isDark}
@@ -994,13 +1096,13 @@ export default function LandingPage({ onLaunch }) {
                 </section>
                 <StickyTimeline palette={palette} isDark={isDark} />
                 <FeaturesSection palette={palette} isDark={isDark} />
-                <SplitPaneFAQ palette={palette} />
+                <SplitPaneFAQ palette={palette} isDark={isDark} />
                 <FinalCTA onLaunch={onLaunch} palette={palette} isDark={isDark} />
                 <footer style={{ padding: "clamp(48px, 7vw, 80px) clamp(16px, 5vw, 24px) calc(env(safe-area-inset-bottom, 0px) + clamp(36px, 5vw, 60px)) clamp(16px, 5vw, 24px)", background: palette.footerBg, backdropFilter: "blur(24px) saturate(170%)", WebkitBackdropFilter: "blur(24px) saturate(170%)", borderTop: `1px solid ${palette.border}`, position: "relative", zIndex: 10, contain: "layout paint style" }}>
                     <div style={{ maxWidth: 1400, margin: "0 auto", display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: "clamp(28px, 5vw, 40px)" }}>
                         <div style={{ flex: "1 1 240px", minWidth: 0, maxWidth: 350 }}>
                             <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 20 }}>
-                                <VoxaLogo size={24} color={palette.primary} /> <span style={{ color: palette.textMain, fontSize: 20, fontWeight: 700, letterSpacing: "-0.03em" }}>Voxa AI</span>
+                                <VoxaLogo size={28} isDark={isDark} /> <span style={{ color: palette.textMain, fontSize: 20, fontWeight: 700, letterSpacing: "-0.03em" }}>Voxa AI</span>
                             </div>
                             <p style={{ color: palette.textMuted, fontSize: 15, lineHeight: 1.6, letterSpacing: "-0.01em", fontWeight: 400 }}>Voxa AI is a voice-first AI assistant that allows you to have natural, spoken conversations to get answers, insights, or support—hands-free and in real time.</p>
                         </div>

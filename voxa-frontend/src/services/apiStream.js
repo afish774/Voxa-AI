@@ -14,8 +14,8 @@ const API_BASE_URL = import.meta.env.VITE_API_URL || 'https://voxa-ai-zh5o.onren
  * @returns {AbortController} - Returns the controller so React can abort on unmount
  */
 export const streamChatResponse = async (payload, callbacks) => {
-    const { prompt, image, voice, mood, token, signal: externalSignal } = payload;
-    const { onStatus, onText, onAudio, onError, onUnauthorized } = callbacks;
+    const { prompt, image, voice, mood, mode, documentContext, token, signal: externalSignal } = payload;
+    const { onStatus, onText, onAudio, onAudioChunk, onMemory, onError, onUnauthorized } = callbacks;
 
     // 🛠️ AUDIT FIX: Master AbortController to instantly sever TCP socket if React unmounts
     const abortController = new AbortController();
@@ -56,7 +56,9 @@ export const streamChatResponse = async (payload, callbacks) => {
 
             if (data.type === 'status') onStatus(data.text);
             else if (data.type === 'text') onText(data.text, data.card);
-            else if (data.type === 'audio') onAudio(data.audio);
+            else if (data.type === 'audio_chunk') onAudioChunk?.(data.audio, data);
+            else if (data.type === 'audio') onAudio?.(data.audio);
+            else if (data.type === 'memory') onMemory?.({ id: data.id, fact: data.fact });
             else if (data.type === 'error') {
                 console.error('🚨 ENGINE STREAM ERROR:', data.text);
                 emitError(data.text);
@@ -80,7 +82,7 @@ export const streamChatResponse = async (payload, callbacks) => {
                 'Content-Type': 'application/json',
                 'Authorization': `Bearer ${token}`,
             },
-            body: JSON.stringify({ prompt, image, voice, mood }),
+            body: JSON.stringify({ prompt, image, voice, mood, mode, documentContext }),
             signal, // Wire up the abort signal
         });
 
@@ -186,4 +188,107 @@ export const fetchChatHistory = async (token) => {
         console.error('🚨 FETCH HISTORY FAILED:', err);
         return [];
     }
+};
+
+/**
+ * Transcribes recorded user microphone audio via free Groq Whisper STT.
+ *
+ * @param {object} params - { audioBase64, mimeType, language, token, signal }
+ * @returns {Promise<{ text: string }>}
+ */
+export const transcribeAudio = async ({ audioBase64, mimeType, language, token, signal }) => {
+    const response = await fetch(`${API_BASE_URL}/api/chat/transcribe`, {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${token}`,
+        },
+        body: JSON.stringify({ audioBase64, mimeType, language }),
+        signal,
+    });
+
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+        throw new Error(data.error || `Transcription failed (${response.status})`);
+    }
+    return { text: typeof data.text === 'string' ? data.text.trim() : '' };
+};
+
+/**
+ * Fetches a short free neural voice preview sample for the Personalization UI.
+ *
+ * @param {object} params - { voice, token, signal }
+ * @returns {Promise<{ audio: string | null, text: string }>}
+ */
+export const previewVoice = async ({ voice = 'female', token, signal }) => {
+    const response = await fetch(`${API_BASE_URL}/api/chat/tts-preview`, {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${token}`,
+        },
+        body: JSON.stringify({ voice }),
+        signal,
+    });
+
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+        throw new Error(data.error || `Preview failed (${response.status})`);
+    }
+    return { audio: data.audio || null, text: data.text || '' };
+};
+
+export const deleteMemoryById = async (id, token) => {
+    const response = await fetch(`${API_BASE_URL}/api/memory/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+        headers: { 'Authorization': `Bearer ${token}` },
+    });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    return response.json().catch(() => ({ success: true }));
+};
+
+export const clearTodayHistory = async (token) => {
+    const response = await fetch(`${API_BASE_URL}/api/chat/history/today`, {
+        method: 'DELETE',
+        headers: { 'Authorization': `Bearer ${token}` },
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
+    return data;
+};
+
+export const fetchDueReminders = async (token, signal) => {
+    const response = await fetch(`${API_BASE_URL}/api/reminders/due`, {
+        method: 'GET',
+        headers: { 'Authorization': `Bearer ${token}` },
+        signal,
+    });
+    if (!response.ok) return [];
+    const data = await response.json().catch(() => ({}));
+    return Array.isArray(data.reminders) ? data.reminders : [];
+};
+
+export const completeReminder = async (id, token) => {
+    const response = await fetch(`${API_BASE_URL}/api/reminders/${encodeURIComponent(id)}/complete`, {
+        method: 'PATCH',
+        headers: { 'Authorization': `Bearer ${token}` },
+    });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    return response.json().catch(() => ({ success: true }));
+};
+
+export const extractDocument = async ({ fileName, mimeType, fileBase64, token }) => {
+    const response = await fetch(`${API_BASE_URL}/api/chat/extract-doc`, {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${token}`,
+        },
+        body: JSON.stringify({ fileName, mimeType, fileBase64 }),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+        throw new Error(data.error || `Document extraction failed (${response.status})`);
+    }
+    return data;
 };

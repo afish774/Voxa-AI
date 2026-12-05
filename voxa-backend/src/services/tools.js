@@ -44,7 +44,7 @@ const buildCacheKey = (url) => {
 };
 
 const fetchWithCacheAndRetry = async (
-  url, options = {}, ttlMs = 60000, retries = 2, timeoutMs = 8000
+  url, options = {}, ttlMs = 60000, retries = 1, timeoutMs = 4500
 ) => {
   const cacheKey = buildCacheKey(url);
   const cached = apiCache.get(cacheKey);
@@ -83,7 +83,16 @@ const fetchWithCacheAndRetry = async (
           }
           throw httpErr;
         }
-        const data = await response.json();
+        const rawText = await response.text();
+        let data;
+        try {
+          data = JSON.parse(rawText);
+        } catch {
+          const safeUrl = url.split('?')[0];
+          const parseErr = new Error(`Invalid JSON response from ${safeUrl}`);
+          parseErr.nonRetryable = true;
+          throw parseErr;
+        }
         apiCache.set(cacheKey, data, { ttl: ttlMs });
         return data;
       } catch (error) {
@@ -93,7 +102,7 @@ const fetchWithCacheAndRetry = async (
           console.error(`[API Error] Failed fetching ${safeUrl}:`, error.message);
           throw error;
         }
-        const backoffTime = 500 * Math.pow(2, i);
+        const backoffTime = 400 * Math.pow(2, i);
         console.warn(`[Retry ${i + 1}] Waiting ${backoffTime}ms...`);
         await new Promise((res) => setTimeout(res, backoffTime));
       }
@@ -132,21 +141,53 @@ const normalizeVoiceInput = (query) => {
 // 🛠️ TOOL 1: Save Reminder
 // ============================================================================
 
+const parseDelayMsFromText = (text = '') => {
+  const m = String(text).match(/\bin\s+(\d+(?:\.\d+)?)\s*(sec(?:ond)?s?|min(?:ute)?s?|hr?s?|hours?)\b/i);
+  if (!m) return null;
+  const qty = parseFloat(m[1]);
+  if (!Number.isFinite(qty) || qty <= 0) return null;
+  const unit = m[2].toLowerCase();
+  if (unit.startsWith('sec')) return Math.round(qty * 1000);
+  if (unit.startsWith('min')) return Math.round(qty * 60 * 1000);
+  return Math.round(qty * 3600 * 1000);
+};
+
 export const createReminderTool = (userId) =>
   tool(
-    async ({ task }) => {
+    async ({ task, delayMinutes, dueTimeISO }) => {
       try {
         if (!userId) return 'SYSTEM_ERROR: User ID missing.';
-        await Reminder.create({ user: userId, task });
-        return `Task saved successfully. YOU MUST APPEND THIS EXACT STRING TO YOUR RESPONSE: ||CARD:RECEIPT:Reminder Saved:${task}||`;
+        let dueAt = null;
+
+        if (typeof delayMinutes === 'number' && Number.isFinite(delayMinutes) && delayMinutes > 0) {
+          dueAt = new Date(Date.now() + delayMinutes * 60 * 1000);
+        } else if (dueTimeISO) {
+          const parsed = new Date(dueTimeISO);
+          if (!Number.isNaN(parsed.getTime()) && parsed.getTime() > Date.now()) {
+            dueAt = parsed;
+          }
+        } else {
+          const inferredMs = parseDelayMsFromText(task);
+          if (inferredMs) dueAt = new Date(Date.now() + inferredMs);
+        }
+
+        await Reminder.create({ user: userId, task, dueAt, notified: false, completed: false });
+        const dueLabel = dueAt
+          ? ` (Due ${dueAt.toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' })} IST)`
+          : '';
+        return `Task saved successfully${dueLabel}. YOU MUST APPEND THIS EXACT STRING TO YOUR RESPONSE: ||CARD:RECEIPT:Reminder Saved:${task}${dueLabel}||`;
       } catch {
         return `Database error. YOU MUST APPEND THIS EXACT STRING TO YOUR RESPONSE: ||CARD:RECEIPT:Failed to Save:Database Error||`;
       }
     },
     {
       name: 'save_reminder',
-      description: 'Saves a reminder or to-do task for the user.',
-      schema: z.object({ task: z.string().describe('The specific task to remember.') }),
+      description: 'Saves a reminder or to-do task for the user. Include delayMinutes or dueTimeISO whenever a time is mentioned (e.g., "in 5 minutes" -> delayMinutes: 5) so Voxa alerts them automatically.',
+      schema: z.object({
+        task: z.string().describe('The specific task to remember.'),
+        delayMinutes: z.number().optional().describe('Minutes from now when the reminder should trigger (e.g., 5 for "in 5 minutes").'),
+        dueTimeISO: z.string().optional().describe('Optional ISO-8601 timestamp if a specific clock time/date is given.'),
+      }),
     }
   );
 
@@ -288,31 +329,72 @@ export const createSendEmailTool = (userId) =>
 export const getWeatherTool = tool(
   async ({ location }) => {
     try {
-      const safeLoc = encodeURIComponent(location.trim());
-      const url = `https://wttr.in/${safeLoc}?format=j1`;
-      const data = await fetchWithCacheAndRetry(url, {}, 300000);
-      if (data?.current_condition?.[0]) {
-        const cc = data.current_condition[0];
-        const temp = cc.temp_C;
-        const conditionDesc = cc.weatherDesc?.[0]?.value?.toLowerCase() ?? '';
-        let condition = 'Clear';
-        if (conditionDesc.includes('rain') || conditionDesc.includes('drizzle') || conditionDesc.includes('shower')) condition = 'Rain';
-        else if (conditionDesc.includes('cloud') || conditionDesc.includes('overcast')) condition = 'Cloudy';
-        else if (conditionDesc.includes('snow') || conditionDesc.includes('ice')) condition = 'Snow';
-        const windSpeed = cc.windspeedKmph ? `${cc.windspeedKmph} km/h` : '--';
-        const humidity = cc.humidity ? `${cc.humidity}%` : '--';
-        let rainChance = '--';
-        try {
-          const hourly = data.weather?.[0]?.hourly;
-          if (hourly?.length > 0) {
-            let max = 0;
-            hourly.forEach((s) => { const c = parseInt(s.chanceofrain || '0', 10); if (c > max) max = c; });
-            rainChance = `${max}%`;
-          }
-        } catch { /* fallback */ }
-        return `Weather fetched. CRITICAL DIRECTIVE: YOU MUST APPEND THIS EXACT STRING TO YOUR RESPONSE: ||CARD:WEATHER:${location}:${temp}:${condition}:${windSpeed}:${humidity}:${rainChance}||`;
+      const cleanLoc = location.trim();
+      const safeLoc = encodeURIComponent(cleanLoc);
+
+      try {
+        const data = await fetchWithCacheAndRetry(`https://wttr.in/${safeLoc}?format=j1`, {}, 300000, 0, 4000);
+        if (data?.current_condition?.[0]) {
+          const cc = data.current_condition[0];
+          const temp = cc.temp_C;
+          const conditionDesc = cc.weatherDesc?.[0]?.value?.toLowerCase() ?? '';
+          let condition = 'Clear';
+          if (conditionDesc.includes('rain') || conditionDesc.includes('drizzle') || conditionDesc.includes('shower')) condition = 'Rain';
+          else if (conditionDesc.includes('cloud') || conditionDesc.includes('overcast')) condition = 'Cloudy';
+          else if (conditionDesc.includes('snow') || conditionDesc.includes('ice')) condition = 'Snow';
+          const windSpeed = cc.windspeedKmph ? `${cc.windspeedKmph} km/h` : '--';
+          const humidity = cc.humidity ? `${cc.humidity}%` : '--';
+          let rainChance = '--';
+          try {
+            const hourly = data.weather?.[0]?.hourly;
+            if (hourly?.length > 0) {
+              let max = 0;
+              hourly.forEach((s) => { const c = parseInt(s.chanceofrain || '0', 10); if (c > max) max = c; });
+              rainChance = `${max}%`;
+            }
+          } catch { /* fallback */ }
+          return `Weather in ${cleanLoc}: ${temp}°C, ${condition}, wind ${windSpeed}, humidity ${humidity}, rain chance ${rainChance}. CRITICAL DIRECTIVE: YOU MUST APPEND THIS EXACT STRING TO YOUR RESPONSE: ||CARD:WEATHER:${cleanLoc}:${temp}:${condition}:${windSpeed}:${humidity}:${rainChance}||`;
+        }
+      } catch {
+        // Fallback cleanly to Open-Meteo if wttr.in fails or times out
       }
-      return `Location unknown. CRITICAL DIRECTIVE: YOU MUST APPEND THIS EXACT STRING TO YOUR RESPONSE: ||CARD:WEATHER:${location}:--:Unknown||`;
+
+      const geoData = await fetchWithCacheAndRetry(
+        `https://geocoding-api.open-meteo.com/v1/search?name=${safeLoc}&count=1&language=en&format=json`,
+        {},
+        86400000,
+        0,
+        3500
+      );
+      const place = geoData?.results?.[0];
+      if (!place) {
+        return `Location unknown. CRITICAL DIRECTIVE: YOU MUST APPEND THIS EXACT STRING TO YOUR RESPONSE: ||CARD:WEATHER:${cleanLoc}:--:Unknown||`;
+      }
+
+      const meteo = await fetchWithCacheAndRetry(
+        `https://api.open-meteo.com/v1/forecast?latitude=${place.latitude}&longitude=${place.longitude}&current=temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m&daily=precipitation_probability_max&forecast_days=1&timezone=auto`,
+        {},
+        300000,
+        0,
+        3500
+      );
+
+      if (meteo?.current) {
+        const temp = Math.round(meteo.current.temperature_2m);
+        const wmo = Number(meteo.current.weather_code ?? 0);
+        let condition = 'Clear';
+        if ([51, 53, 55, 56, 57, 61, 63, 65, 66, 67, 80, 81, 82, 95, 96, 99].includes(wmo)) condition = 'Rain';
+        else if ([71, 73, 75, 77, 85, 86].includes(wmo)) condition = 'Snow';
+        else if ([2, 3, 45, 48].includes(wmo)) condition = 'Cloudy';
+        const windSpeed = meteo.current.wind_speed_10m !== undefined ? `${Math.round(meteo.current.wind_speed_10m)} km/h` : '--';
+        const humidity = meteo.current.relative_humidity_2m !== undefined ? `${Math.round(meteo.current.relative_humidity_2m)}%` : '--';
+        const rainProb = meteo.daily?.precipitation_probability_max?.[0];
+        const rainChance = rainProb !== undefined && rainProb !== null ? `${rainProb}%` : '--';
+        const displayLoc = place.name || cleanLoc;
+        return `Weather in ${displayLoc}: ${temp}°C, ${condition}, wind ${windSpeed}, humidity ${humidity}, rain chance ${rainChance}. CRITICAL DIRECTIVE: YOU MUST APPEND THIS EXACT STRING TO YOUR RESPONSE: ||CARD:WEATHER:${displayLoc}:${temp}:${condition}:${windSpeed}:${humidity}:${rainChance}||`;
+      }
+
+      return `Location unknown. CRITICAL DIRECTIVE: YOU MUST APPEND THIS EXACT STRING TO YOUR RESPONSE: ||CARD:WEATHER:${cleanLoc}:--:Unknown||`;
     } catch (error) {
       console.error('[Weather Error]:', error.message);
       return `API error. CRITICAL DIRECTIVE: YOU MUST APPEND THIS EXACT STRING TO YOUR RESPONSE: ||CARD:WEATHER:${location}:--:Offline||`;
@@ -625,21 +707,79 @@ export const getCurrencyTool = tool(
         throw new Error('Valid positive amount required.');
       }
       const amt = parsedAmount;
-      const flags = { USD: '🇺🇸', EUR: '🇪🇺', GBP: '🇬🇧', INR: '🇮🇳', JPY: '🇯🇵', CNY: '🇨🇳', AUD: '🇦🇺', CAD: '🇨🇦', CHF: '🇨🇭', SGD: '🇸🇬', AED: '🇦🇪', SAR: '🇸🇦', MYR: '🇲🇾', THB: '🇹🇭', BDT: '🇧🇩', PKR: '🇵🇰' };
+      const flags = {
+        USD: '🇺🇸', EUR: '🇪🇺', GBP: '🇬🇧', INR: '🇮🇳', JPY: '🇯🇵', CNY: '🇨🇳',
+        AUD: '🇦🇺', CAD: '🇨🇦', CHF: '🇨🇭', SGD: '🇸🇬', AED: '🇦🇪', SAR: '🇸🇦',
+        QAR: '🇶🇦', KWD: '🇰🇼', OMR: '🇴🇲', BHD: '🇧🇭', MYR: '🇲🇾', THB: '🇹🇭',
+        BDT: '🇧🇩', PKR: '🇵🇰', LKR: '🇱🇰', NPR: '🇳🇵', NZD: '🇳🇿', KRW: '🇰🇷',
+        ZAR: '🇿🇦', BRL: '🇧🇷', MXN: '🇲🇽', TRY: '🇹🇷',
+      };
 
       if (from === to) {
         const cardPayload = JSON.stringify({ from, to, inputAmount: amt, convertedAmount: parseFloat(amt.toFixed(4)), rate: 1, fromFlag: flags[from] || '💱', toFlag: flags[to] || '💱', timestamp: new Date().toISOString().split('T')[0], source: 'Direct Parity' });
-        return `Currency converted. CRITICAL DIRECTIVE: YOU MUST APPEND THIS EXACT STRING TO YOUR RESPONSE: ||CARD:CURRENCY:${cardPayload}||`;
+        return `${amt} ${from} = ${amt.toFixed(2)} ${to} (1 ${from} = 1 ${to}). CRITICAL DIRECTIVE: YOU MUST APPEND THIS EXACT STRING TO YOUR RESPONSE: ||CARD:CURRENCY:${cardPayload}||`;
       }
 
-      const data = await fetchWithCacheAndRetry(`https://api.frankfurter.app/latest?amount=${encodeURIComponent(amt)}&from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`, {}, 3600000);
-      if (!data?.rates?.[to]) throw new Error(`Could not convert ${from} to ${to}`);
+      const fromLower = from.toLowerCase();
+      const toLower = to.toLowerCase();
+      const providers = [
+        {
+          url: `https://open.er-api.com/v6/latest/${encodeURIComponent(from)}`,
+          source: 'ExchangeRate-API',
+          parse: (d) => d?.result === 'success' ? { rate: d?.rates?.[to], date: d?.time_last_update_utc } : null,
+        },
+        {
+          url: `https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@latest/v1/currencies/${encodeURIComponent(fromLower)}.json`,
+          source: 'Fawaz Currency API',
+          parse: (d) => ({ rate: d?.[fromLower]?.[toLower], date: d?.date }),
+        },
+        {
+          url: `https://api.frankfurter.app/latest?amount=1&from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`,
+          source: 'European Central Bank',
+          parse: (d) => ({ rate: d?.rates?.[to], date: d?.date }),
+        },
+      ];
 
-      const converted = parseFloat(data.rates[to]);
-      const rate = parseFloat((converted / amt).toFixed(6));
+      let rate = null;
+      let rateDate = new Date().toISOString().split('T')[0];
+      let rateSource = 'Live Market';
 
-      const cardPayload = JSON.stringify({ from, to, inputAmount: amt, convertedAmount: parseFloat(converted.toFixed(4)), rate, fromFlag: flags[from] || '💱', toFlag: flags[to] || '💱', timestamp: data.date, source: 'European Central Bank' });
-      return `Currency converted. CRITICAL DIRECTIVE: YOU MUST APPEND THIS EXACT STRING TO YOUR RESPONSE: ||CARD:CURRENCY:${cardPayload}||`;
+      for (const provider of providers) {
+        try {
+          const data = await fetchWithCacheAndRetry(provider.url, {}, 3600000);
+          const parsed = provider.parse(data);
+          const numRate = Number(parsed?.rate);
+          if (Number.isFinite(numRate) && numRate > 0) {
+            rate = parseFloat(numRate.toFixed(6));
+            rateSource = provider.source;
+            if (parsed?.date) {
+              const dt = new Date(parsed.date);
+              if (!Number.isNaN(dt.getTime())) {
+                rateDate = dt.toISOString().split('T')[0];
+              }
+            }
+            break;
+          }
+        } catch {
+          // Try next currency provider
+        }
+      }
+
+      if (!rate) throw new Error(`Could not convert ${from} to ${to}`);
+
+      const converted = parseFloat((amt * rate).toFixed(4));
+      const cardPayload = JSON.stringify({
+        from,
+        to,
+        inputAmount: amt,
+        convertedAmount: converted,
+        rate,
+        fromFlag: flags[from] || '💱',
+        toFlag: flags[to] || '💱',
+        timestamp: rateDate,
+        source: rateSource,
+      });
+      return `${amt} ${from} = ${converted.toFixed(2)} ${to} (1 ${from} = ${rate} ${to}). CRITICAL DIRECTIVE: YOU MUST APPEND THIS EXACT STRING TO YOUR RESPONSE: ||CARD:CURRENCY:${cardPayload}||`;
     } catch (error) {
       console.error('[Currency Error]:', error.message);
       return `Conversion failed. CRITICAL DIRECTIVE: YOU MUST APPEND THIS EXACT STRING TO YOUR RESPONSE: ||CARD:CURRENCY:${JSON.stringify({ from: fromCurrency, to: toCurrency, error: error.message })}||`;
@@ -647,7 +787,7 @@ export const getCurrencyTool = tool(
   },
   {
     name: 'get_currency_rate',
-    description: 'Converts amounts between world currencies using live ECB rates. No API key required.',
+    description: 'Converts amounts between 160+ world currencies (including AED, SAR, QAR, USD, EUR, GBP, INR) using live exchange rates. No API key required.',
     schema: z.object({
       amount: z.number().describe('Amount to convert.'),
       fromCurrency: z.string().describe('Source currency ISO code.'),
@@ -1035,10 +1175,48 @@ export const getNASATool = tool(
 
       const apiKey = process.env.NASA_API_KEY || "DEMO_KEY";
       const todayStr = new Date().toISOString().split("T")[0];
+      let summaryText = 'NASA data fetched.';
       let cardPayload;
 
       if (activeQuery === "apod") {
-        const data = await fetchWithCacheAndRetry(`https://api.nasa.gov/planetary/apod?api_key=${apiKey}&thumbs=true`, {}, 3600000);
+        let data = null;
+        try {
+          data = await fetchWithCacheAndRetry(
+            `https://api.nasa.gov/planetary/apod?api_key=${apiKey}&thumbs=true`,
+            {},
+            3600000,
+            0,
+            4500
+          );
+        } catch {
+          // Seamless fallback to NASA's fast official Images Library API (zero key, high uptime)
+          const libData = await fetchWithCacheAndRetry(
+            `https://images-api.nasa.gov/search?q=nebula&media_type=image&page_size=20`,
+            {},
+            3600000,
+            1,
+            4500
+          );
+          const candidates = (libData?.collection?.items || []).filter(
+            (item) => item?.links?.some((l) => l?.href) && item?.data?.[0]?.title
+          );
+          if (!candidates.length) throw new Error('NASA Astronomy archives unavailable.');
+          const dayPick = new Date().getDate() % candidates.length;
+          const chosen = candidates[dayPick];
+          const meta = chosen.data[0];
+          const imgHref = chosen.links.find((l) => l.rel === 'preview')?.href || chosen.links[0].href;
+          data = {
+            title: meta.title,
+            date: (meta.date_created || todayStr).split('T')[0],
+            explanation: meta.description || meta.description_508 || 'Captured by NASA space observatories.',
+            media_type: 'image',
+            url: imgHref,
+            hdurl: imgHref,
+            copyright: meta.center ? `NASA ${meta.center}` : 'NASA Image Library',
+          };
+        }
+
+        summaryText = `NASA space image: "${data.title}" (${data.date}).`;
         cardPayload = JSON.stringify({
           type: "apod",
           title: data.title,
@@ -1049,10 +1227,16 @@ export const getNASATool = tool(
           mediaType: data.media_type,
           copyright: data.copyright ? `© ${data.copyright.trim()}` : "NASA/Public Domain",
         });
-        return `NASA data fetched. CRITICAL DIRECTIVE: YOU MUST APPEND THIS EXACT STRING TO YOUR RESPONSE: ||CARD:APOD:${cardPayload}||`;
+        return `${summaryText} CRITICAL DIRECTIVE: YOU MUST APPEND THIS EXACT STRING TO YOUR RESPONSE: ||CARD:APOD:${cardPayload}||`;
 
       } else if (activeQuery === "neo") {
-        const data = await fetchWithCacheAndRetry(`https://api.nasa.gov/neo/rest/v1/feed?start_date=${todayStr}&end_date=${todayStr}&api_key=${apiKey}`, {}, 3600000);
+        const data = await fetchWithCacheAndRetry(
+          `https://api.nasa.gov/neo/rest/v1/feed?start_date=${todayStr}&end_date=${todayStr}&api_key=${apiKey}`,
+          {},
+          3600000,
+          0,
+          5000
+        );
         const allNeos = Object.values(data.near_earth_objects || {}).flat();
         const closest = allNeos.sort((a, b) => parseFloat(a.close_approach_data?.[0]?.miss_distance?.kilometers || Infinity) - parseFloat(b.close_approach_data?.[0]?.miss_distance?.kilometers || Infinity)).slice(0, 5).map((neo) => ({
           name: neo.name.replace(/[()]/g, ""),
@@ -1061,15 +1245,47 @@ export const getNASATool = tool(
           velocity: `${parseFloat(neo.close_approach_data?.[0]?.relative_velocity?.kilometers_per_hour || 0).toFixed(0)} km/h`,
           isPotentiallyHazardous: neo.is_potentially_hazardous_asteroid,
         }));
+        summaryText = `NASA tracked ${allNeos.length} near-Earth asteroids today.`;
         cardPayload = JSON.stringify({ type: "neo", date: todayStr, totalCount: allNeos.length, hazardousCount: allNeos.filter((n) => n.is_potentially_hazardous_asteroid).length, asteroids: closest });
 
       } else if (activeQuery === "mars") {
-        const data = await fetchWithCacheAndRetry(`https://api.nasa.gov/mars-photos/api/v1/rovers/curiosity/latest_photos?api_key=${apiKey}&page=1`, {}, 3600000);
-        const photos = (data.latest_photos || []).slice(0, 6).map((p) => ({ id: p.id, sol: p.sol, camera: p.camera?.full_name || p.camera?.name || "Unknown", imageUrl: p.img_src, earthDate: p.earth_date }));
-        cardPayload = JSON.stringify({ type: "mars", rover: "Curiosity", latestSol: data.latest_photos?.[0]?.sol, earthDate: data.latest_photos?.[0]?.earth_date, totalPhotos: data.latest_photos?.length || 0, photos });
+        try {
+          const data = await fetchWithCacheAndRetry(
+            `https://api.nasa.gov/mars-photos/api/v1/rovers/curiosity/latest_photos?api_key=${apiKey}&page=1`,
+            {},
+            3600000,
+            0,
+            4500
+          );
+          const photos = (data.latest_photos || []).slice(0, 6).map((p) => ({
+            id: p.id, sol: p.sol, camera: p.camera?.full_name || p.camera?.name || "Unknown", imageUrl: p.img_src, earthDate: p.earth_date,
+          }));
+          if (!photos.length) throw new Error('No Mars rover photos returned.');
+          summaryText = `Latest Mars Curiosity rover photos from ${data.latest_photos?.[0]?.earth_date || todayStr}.`;
+          cardPayload = JSON.stringify({ type: "mars", rover: "Curiosity", latestSol: data.latest_photos?.[0]?.sol, earthDate: data.latest_photos?.[0]?.earth_date, totalPhotos: data.latest_photos?.length || 0, photos });
+        } catch {
+          const marsLib = await fetchWithCacheAndRetry(
+            `https://images-api.nasa.gov/search?q=mars+rover&media_type=image&page_size=10`,
+            {},
+            3600000,
+            1,
+            4500
+          );
+          const items = (marsLib?.collection?.items || []).filter((it) => it?.links?.[0]?.href).slice(0, 6);
+          if (!items.length) throw new Error('NASA Mars image archive unavailable.');
+          const photos = items.map((it, idx) => ({
+            id: it.data?.[0]?.nasa_id || `mars-${idx}`,
+            sol: null,
+            camera: it.data?.[0]?.title || 'Mars Rover Camera',
+            imageUrl: it.links[0].href,
+            earthDate: (it.data?.[0]?.date_created || todayStr).split('T')[0],
+          }));
+          summaryText = `Latest NASA Mars surface and rover imagery ready.`;
+          cardPayload = JSON.stringify({ type: "mars", rover: "Curiosity / Perseverance", latestSol: 0, earthDate: photos[0].earthDate, totalPhotos: photos.length, photos });
+        }
       }
 
-      return `NASA data fetched. CRITICAL DIRECTIVE: YOU MUST APPEND THIS EXACT STRING TO YOUR RESPONSE: ||CARD:NASA:${cardPayload}||`;
+      return `${summaryText} CRITICAL DIRECTIVE: YOU MUST APPEND THIS EXACT STRING TO YOUR RESPONSE: ||CARD:NASA:${cardPayload}||`;
     } catch (error) {
       console.error("[NASA Error]:", error.message);
       return `NASA data fetch failed. CRITICAL DIRECTIVE: YOU MUST APPEND THIS EXACT STRING TO YOUR RESPONSE: ||CARD:NASA:${JSON.stringify({ type: data_type, error: error.message })}||`;

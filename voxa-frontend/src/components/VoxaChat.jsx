@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from "react";
+import { VoxaLogo } from "./icons/Icons";
 import {
     motion,
     AnimatePresence,
@@ -70,23 +71,6 @@ const IconUser = () => <svg width="18" height="18" viewBox="0 0 24 24" fill="non
 const IconMail = () => <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"></path><polyline points="22,6 12,13 2,6"></polyline></svg>;
 const IconSparkles = () => <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M12 3l1.912 5.813a2 2 0 001.275 1.275L21 12l-5.813 1.912a2 2 0 00-1.275 1.275L12 21l-1.912-5.813a2 2 0 00-1.275-1.275L3 12l5.813-1.912a2 2 0 001.275-1.275L12 3z"></path></svg>;
 const IconClock = () => <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>;
-
-const VoxaLogo = () => (
-    <svg width="28" height="28" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-        <rect x="2" y="10" width="2.5" height="6" rx="1.25" fill="url(#voxa_grad)" />
-        <rect x="6.5" y="6" width="2.5" height="14" rx="1.25" fill="url(#voxa_grad)" />
-        <rect x="11" y="2" width="2.5" height="20" rx="1.25" fill="url(#voxa_grad)" />
-        <rect x="15.5" y="9" width="2.5" height="11" rx="1.25" fill="url(#voxa_grad)" />
-        <rect x="20" y="11" width="2.5" height="7" rx="1.25" fill="url(#voxa_grad)" />
-        <path d="M19.5 0C19.5 2.5 20.5 4 23 4.5C20.5 5 19.5 6.5 19.5 9C19.5 6.5 18.5 5 16 4.5C18.5 4 19.5 2.5 19.5 0Z" fill="url(#voxa_grad)" />
-        <defs>
-            <linearGradient id="voxa_grad" x1="0" y1="0" x2="24" y2="24" gradientUnits="userSpaceOnUse">
-                <stop stopColor="#7c3aed" />
-                <stop offset="1" stopColor="#db2777" />
-            </linearGradient>
-        </defs>
-    </svg>
-);
 
 // ─────────────────────────────────────────────
 // 3D ANIMATED WEATHER WIDGET

@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from "react";
 import { motion, AnimatePresence } from "framer-motion";
+import { VoxaLogo } from "./components/icons/Icons";
 
 const themeColors = {
     primary: "#7c3aed",
@@ -27,22 +28,6 @@ const SLIDES = [
 const API_BASE = `${import.meta.env.VITE_API_URL || 'https://voxa-ai-zh5o.onrender.com'}/api/auth`;
 
 // ── SVG Icon Components ────────────────────────────────────────────────────────
-
-const VoxaLogo = ({ size = 32, isDark = false }) => (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-        <rect x="3" y="8" width="3" height="8" rx="1.5" fill={isDark ? "url(#logo_grad_auth)" : "#09090b"} />
-        <rect x="10.5" y="4" width="3" height="16" rx="1.5" fill={isDark ? "url(#logo_grad_auth)" : "#09090b"} />
-        <rect x="18" y="9" width="3" height="6" rx="1.5" fill={isDark ? "url(#logo_grad_auth)" : "#09090b"} />
-        {isDark && (
-            <defs>
-                <linearGradient id="logo_grad_auth" x1="0" y1="0" x2="24" y2="24" gradientUnits="userSpaceOnUse">
-                    <stop stopColor={themeColors.primary} />
-                    <stop offset="1" stopColor={themeColors.secondary} />
-                </linearGradient>
-            </defs>
-        )}
-    </svg>
-);
 
 const IconMail = () => <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><rect x="2" y="4" width="20" height="16" rx="2" /><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7" /></svg>;
 const IconLock = () => <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2" /><path d="M7 11V7a5 5 0 0 1 10 0v4" /></svg>;
@@ -734,7 +719,7 @@ export default function AuthPage({ onBack, onAuthSuccess, initialMode = "login",
                 <AmbientOrbs />
 
                 <div style={{ position: "relative", zIndex: 10, display: "flex", alignItems: "center", gap: 12 }}>
-                    <VoxaLogo size={32} isDark={true} />
+                    <VoxaLogo size={36} isDark={true} />
                     <span style={{ fontSize: 22, fontWeight: 700, letterSpacing: "-0.02em", color: "#fff" }}>Voxa AI</span>
                 </div>
 
@@ -813,7 +798,7 @@ export default function AuthPage({ onBack, onAuthSuccess, initialMode = "login",
                     style={{ width: "100%", maxWidth: 400, paddingTop: "40px", paddingBottom: "40px" }}
                 >
                     <div className="mobile-logo">
-                        <VoxaLogo size={28} isDark={false} />
+                        <VoxaLogo size={30} isDark={false} />
                         <span style={{ fontSize: 20, fontWeight: 700, letterSpacing: "-0.02em", color: "#09090b" }}>Voxa AI</span>
                     </div>
 

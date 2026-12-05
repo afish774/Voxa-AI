@@ -91,6 +91,10 @@ export const classifyKeyError = (err) => {
         return { shouldRotate: true, cooldownMs: 30 * 60 * 1000, reason: 'auth_error' };
     }
 
+    if (/request timed out|timed out|timeout|etimedout|econnreset|socket hang up|fetch failed|eai_again|enotfound|network/i.test(msg)) {
+        return { shouldRotate: true, cooldownMs: 5 * 1000, reason: 'transient_network' };
+    }
+
     if (status === 502 || status === 503 || /overloaded|service unavailable/i.test(msg)) {
         return { shouldRotate: true, cooldownMs: 15 * 1000, reason: 'transient_upstream' };
     }
@@ -127,6 +131,7 @@ export const createGroqPool = ({
                 temperature: 0.25,
                 maxTokens: Number(process.env.GROQ_CHAT_MAX_TOKENS) || 1024,
                 maxRetries: 0,
+                timeout: 14000,
             });
             return slot.clients.chat;
         }
@@ -146,6 +151,7 @@ export const createGroqPool = ({
                 temperature: 0.4,
                 maxTokens: Number(process.env.GROQ_VISION_MAX_TOKENS) || 512,
                 maxRetries: 0,
+                timeout: 14000,
             });
             return slot.clients.vision;
         }
@@ -157,6 +163,7 @@ export const createGroqPool = ({
                 temperature: 0.4,
                 maxTokens: Number(process.env.GROQ_VISION_MAX_TOKENS) || 512,
                 maxRetries: 0,
+                timeout: 14000,
             });
             return slot.clients.visionFallback;
         }
@@ -168,6 +175,7 @@ export const createGroqPool = ({
                 temperature: 0.0,
                 maxTokens: Number(process.env.GROQ_FAST_MAX_TOKENS) || 256,
                 maxRetries: 0,
+                timeout: 14000,
             });
             return slot.clients.fast;
         }
@@ -212,6 +220,7 @@ export const createGroqPool = ({
 
         const tried = new Set();
         let lastError = null;
+        let transientFailures = 0;
 
         while (tried.size < slots.length) {
             const idx = pickSlotIndex(tried);
@@ -242,6 +251,11 @@ export const createGroqPool = ({
                 console.warn(
                     `🔄 [GroqPool] Key ${slot.masked} hit ${reason}, cooling down ${Math.round(cooldownMs / 1000)}s — rotating to next key`
                 );
+
+                if (reason === 'transient_network') {
+                    transientFailures += 1;
+                    if (transientFailures >= 2) break;
+                }
             }
         }
 
