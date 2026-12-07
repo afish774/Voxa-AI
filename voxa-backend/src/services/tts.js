@@ -86,7 +86,10 @@ export const sanitizeForSpeech = (text = '') => {
         .replace(/`([^`]+)`/g, '$1')
         .replace(/[\u2010-\u2015]/g, '-')
         .replace(/[\u00A0\u202F\u2009]/g, ' ')
-        .replace(/[*_~>#]+/g, ' ')
+        .replace(/&/g, ' and ')
+        .replace(/[<>]/g, ' ')
+        .replace(/[\p{Emoji_Presentation}\p{Extended_Pictographic}]/gu, ' ')
+        .replace(/[*_~>#|]+/g, ' ')
         .replace(/\s+/g, ' ')
         .trim();
 };
@@ -127,12 +130,11 @@ export const getTtsProviderStatus = () => ({
     provider: 'edge-neural',
     label: 'Microsoft Edge Neural TTS (Free)',
     fallback: HAS_GOOGLE_CREDENTIALS
-        ? 'Groq Orpheus / Google Cloud TTS / Browser'
-        : 'Groq Orpheus / Browser SpeechSynthesis',
+        ? 'Edge Fallback Voice / Groq Orpheus / Free HTTPS MP3 / Google Cloud / Browser'
+        : 'Edge Fallback Voice / Groq Orpheus / Free HTTPS MP3 / Browser',
 });
 
-async function synthesizeWithEdgeTtsOnce(safeText, voicePref) {
-    const voice = resolveEdgeVoice(safeText, voicePref);
+async function synthesizeWithEdgeTtsOnce(safeText, voice) {
     const tts = new MsEdgeTTS();
     try {
         await raceWithTimeout(
@@ -163,15 +165,53 @@ async function synthesizeWithEdgeTtsOnce(safeText, voicePref) {
 }
 
 async function synthesizeWithEdgeTts(safeText, voicePref) {
+    const primaryVoice = resolveEdgeVoice(safeText, voicePref);
+    const fallbackVoice = isMaleVoicePref(voicePref) ? 'en-US-GuyNeural' : 'en-US-AriaNeural';
     try {
-        return await synthesizeWithEdgeTtsOnce(safeText, voicePref);
+        return await synthesizeWithEdgeTtsOnce(safeText, primaryVoice);
     } catch (firstErr) {
-        if (/no turn\.end received|ECONNRESET|socket|closed/i.test(String(firstErr?.message || ''))) {
-            await new Promise((r) => setTimeout(r, 250));
-            return await synthesizeWithEdgeTtsOnce(safeText, voicePref);
+        if (/no turn\.end received|ECONNRESET|socket|closed|0-byte|timed out/i.test(String(firstErr?.message || ''))) {
+            await new Promise((r) => setTimeout(r, 200));
+            const retryVoice = primaryVoice === fallbackVoice ? primaryVoice : fallbackVoice;
+            return await synthesizeWithEdgeTtsOnce(safeText, retryVoice);
         }
         throw firstErr;
     }
+}
+
+const resolveGoogleFreeLang = (text = '') => {
+    if (/[\u0D00-\u0D7F]/.test(text)) return 'ml';
+    if (/[\u0900-\u097F]/.test(text)) return 'hi';
+    if (/[\u0B80-\u0BFF]/.test(text)) return 'ta';
+    if (/[\u0600-\u06FF]/.test(text)) return 'ar';
+    return 'en';
+};
+
+async function synthesizeWithFreeHttpsTts(safeText) {
+    const lang = resolveGoogleFreeLang(safeText);
+    const words = safeText.split(/\s+/).filter(Boolean);
+    const segments = [];
+    let cur = '';
+    for (const w of words) {
+        if (!cur) cur = w;
+        else if (cur.length + 1 + w.length <= 185) cur += ` ${w}`;
+        else { segments.push(cur); cur = w; }
+    }
+    if (cur) segments.push(cur);
+
+    const buffers = [];
+    for (const seg of segments.slice(0, 6)) {
+        const url = `https://translate.google.com/translate_tts?ie=UTF-8&tl=${encodeURIComponent(lang)}&client=tw-ob&q=${encodeURIComponent(seg)}`;
+        const res = await fetch(url, {
+            headers: { 'User-Agent': 'Mozilla/5.0' },
+            signal: AbortSignal.timeout(7000),
+        });
+        if (!res.ok) return null;
+        const ab = await res.arrayBuffer();
+        if (ab.byteLength > 0) buffers.push(Buffer.from(ab));
+    }
+    if (!buffers.length) return null;
+    return Buffer.concat(buffers).toString('base64');
 }
 
 async function synthesizeWithGroqOrpheus(safeText, voicePref) {
@@ -276,6 +316,9 @@ export const generateSpeech = async (text, voicePref = 'female') => {
             } catch (edgeErr) {
                 console.warn(`⚠️ [TTS] Edge Neural failed (${edgeErr.message}) — trying free fallback...`);
                 audioPayload = await synthesizeWithGroqOrpheus(safeText, voicePref);
+                if (!audioPayload) {
+                    audioPayload = await synthesizeWithFreeHttpsTts(safeText).catch(() => null);
+                }
                 if (!audioPayload) {
                     audioPayload = await synthesizeWithGoogleTts(safeText, voicePref);
                 }
