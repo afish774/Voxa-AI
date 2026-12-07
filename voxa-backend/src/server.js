@@ -49,14 +49,17 @@ app.use(helmet({
 // 🛡️ CORS CONFIGURATION
 // ============================================================================
 
-const ALLOWED_ORIGINS = process.env.ALLOWED_ORIGINS
-    ? process.env.ALLOWED_ORIGINS.split(',').map((o) => o.trim()).filter(Boolean)
-    : [
-        'https://voxa-ai-git-main-afishmv-7650s-projects.vercel.app',
-        'http://localhost:5173',
-        'http://localhost:3000',
-        'https://voxa-ai-chi.vercel.app',
-    ];
+const ALLOWED_ORIGINS = Array.from(new Set([
+    ...(process.env.ALLOWED_ORIGINS
+        ? process.env.ALLOWED_ORIGINS.split(',').map((o) => o.trim()).filter(Boolean)
+        : [
+            'https://voxa-ai-git-main-afishmv-7650s-projects.vercel.app',
+            'http://localhost:5173',
+            'http://localhost:3000',
+            'https://voxa-ai-chi.vercel.app',
+        ]),
+    ...(process.env.CLIENT_URL ? [process.env.CLIENT_URL.trim().replace(/\/+$/, '')] : []),
+]));
 
 console.log(`🌐 [CORS] Allowed origins (${ALLOWED_ORIGINS.length}):`, ALLOWED_ORIGINS);
 
@@ -113,6 +116,10 @@ app.get('/', (req, res) => {
     res.send('Voxa AI Backend is running securely with sessionless OAuth.');
 });
 
+app.get('/health', (req, res) => {
+    res.status(200).json({ status: 'ok', uptime: Math.round(process.uptime()) });
+});
+
 // ============================================================================
 // 🛡️ OMNI-AUDIT FIX: [SEC-ERR-01] Global Error Boundary
 // ============================================================================
@@ -132,9 +139,9 @@ app.use((err, req, res, next) => {
 // 🚀 SERVER BOOT
 // ============================================================================
 
-const PORT = process.env.PORT || 5000;
+const PORT = Number(process.env.PORT) || 5000;
 
-server = app.listen(PORT, () => {
+server = app.listen(PORT, '0.0.0.0', () => {
     console.log(`🚀 Voxa Engine live on port ${PORT}`);
     const emailStatus = getEmailProviderStatus();
     console.log(

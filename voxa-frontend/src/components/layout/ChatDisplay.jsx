@@ -8,7 +8,7 @@ const ChatDisplay = memo(function ChatDisplay({
     theme, showGreeting, isCameraMode, greetingText, userName, handleRandomQuerySelect,
     showQuery, effectiveSplit, currentPrompt, currentResponse, phase, typing, handleTypingDone,
     currentCard, cardSeq = 0, isAudioSynced = false, isInterimTranscript = false,
-    followUps = [], onFollowUpSelect, sessionTurns = [], failedPrompt = null, onRetryLast
+    followUps = [], onFollowUpSelect, sessionTurns = [], onRestoreTurn, failedPrompt = null, onRetryLast
 }) {
     const glassMode = theme?.bg === "#05050a" ? "voxa-liquid-glass-dark" : "voxa-liquid-glass-light";
     const activeTurnRef = useRef(null);
@@ -31,15 +31,16 @@ const ChatDisplay = memo(function ChatDisplay({
         currentCard
         && currentCard.type
         && currentCard.type.toLowerCase() !== 'system_action'
-        && phase === PHASES.RESPONDING
     );
     const shouldRenderFollowUps = Boolean(
-        phase === PHASES.RESPONDING
+        phase !== PHASES.PROCESSING
         && !typing
         && Array.isArray(followUps)
         && followUps.length > 0
         && onFollowUpSelect
     );
+
+    const visibleOlderTurns = sessionTurns.slice(shouldRenderWidget ? -1 : -2);
 
     return (
         <div style={{
@@ -50,13 +51,14 @@ const ChatDisplay = memo(function ChatDisplay({
             alignItems: effectiveSplit ? "flex-start" : "center",
             justifyContent: "flex-start",
             width: "100%",
+            height: "100%",
             textAlign: effectiveSplit ? "left" : "center",
-            paddingLeft: effectiveSplit ? "clamp(20px, 8vw, 200px)" : "clamp(16px, 5vw, 130px)",
-            paddingRight: "clamp(16px, 5vw, 130px)",
-            paddingBottom: "clamp(100px, 18dvh, 200px)",
-            paddingTop: "clamp(72px, 10vh, 100px)",
+            paddingLeft: effectiveSplit ? "clamp(16px, 7vw, 184px)" : "clamp(16px, 5vw, 120px)",
+            paddingRight: "clamp(16px, 5vw, 120px)",
+            paddingBottom: "calc(env(safe-area-inset-bottom, 0px) + clamp(118px, 17dvh, 184px))",
+            paddingTop: "calc(env(safe-area-inset-top, 0px) + clamp(74px, 10dvh, 102px))",
             transition: "all 0.8s cubic-bezier(0.16, 1, 0.3, 1)",
-            overflowY: "auto",
+            overflowY: shouldRenderWidget ? "auto" : "hidden",
             overflowX: "clip",
             maxHeight: "100%",
             WebkitOverflowScrolling: "touch",
@@ -72,39 +74,109 @@ const ChatDisplay = memo(function ChatDisplay({
 
                 {showQuery && (
                     <motion.div key="query" initial={{ opacity: 0, y: 30, filter: "blur(12px)" }} animate={{ opacity: 1, y: 0, filter: "blur(0px)" }} exit={{ opacity: 0, y: -20, filter: "blur(8px)" }} transition={{ duration: 0.8, ease: [0.16, 1, 0.3, 1] }} style={{ display: "flex", flexDirection: "column", gap: "16px", alignItems: effectiveSplit ? "flex-start" : "center", width: "100%", margin: "auto 0" }}>
-                        {sessionTurns.length > 0 && (
+                        {visibleOlderTurns.length > 0 && (
                             <div
                                 style={{
                                     width: "100%",
                                     maxWidth: "min(720px, 92vw)",
                                     display: "flex",
                                     flexDirection: "column",
-                                    gap: 10,
-                                    marginBottom: 8,
+                                    gap: 8,
+                                    marginBottom: 4,
+                                    WebkitMaskImage: visibleOlderTurns.length > 1
+                                        ? "linear-gradient(to bottom, rgba(0,0,0,0.18) 0%, rgba(0,0,0,0.62) 48%, rgba(0,0,0,1) 100%)"
+                                        : "linear-gradient(to bottom, rgba(0,0,0,0.5) 0%, rgba(0,0,0,1) 100%)",
+                                    maskImage: visibleOlderTurns.length > 1
+                                        ? "linear-gradient(to bottom, rgba(0,0,0,0.18) 0%, rgba(0,0,0,0.62) 48%, rgba(0,0,0,1) 100%)"
+                                        : "linear-gradient(to bottom, rgba(0,0,0,0.5) 0%, rgba(0,0,0,1) 100%)",
                                 }}
                             >
-                                {sessionTurns.map((turn) => (
-                                    <div
-                                        key={turn.id}
-                                        style={{
-                                            padding: "12px 16px",
-                                            borderRadius: 18,
-                                            border: `1px solid ${theme.buttonBorder}`,
-                                            background: theme.buttonBg,
-                                            backdropFilter: "blur(16px)",
-                                            WebkitBackdropFilter: "blur(16px)",
-                                            opacity: 0.72,
-                                            textAlign: "left",
-                                        }}
-                                    >
-                                        <p style={{ margin: "0 0 4px 0", fontSize: 13, fontWeight: 600, color: theme.text, wordBreak: "break-word" }}>
-                                            {turn.prompt}
-                                        </p>
-                                        <p style={{ margin: 0, fontSize: 13, fontWeight: 400, color: theme.textMuted, lineHeight: 1.4, wordBreak: "break-word" }}>
-                                            {turn.response}
-                                        </p>
-                                    </div>
-                                ))}
+                                <AnimatePresence initial={false}>
+                                    {visibleOlderTurns.map((turn, idx) => {
+                                        const isOldest = visibleOlderTurns.length > 1 && idx === 0;
+                                        const targetOpacity = isOldest ? 0.42 : 0.68;
+                                        const targetScale = isOldest ? 0.968 : 0.986;
+                                        return (
+                                            <motion.button
+                                                key={turn.id}
+                                                type="button"
+                                                layout
+                                                onClick={() => onRestoreTurn?.(turn)}
+                                                title="Click to restore this prompt, answer, and card"
+                                                initial={{ opacity: 0, y: 12, scale: 0.98 }}
+                                                animate={{
+                                                    opacity: targetOpacity,
+                                                    y: 0,
+                                                    scale: targetScale,
+                                                    filter: isOldest ? "blur(0.45px)" : "blur(0px)",
+                                                }}
+                                                whileHover={{
+                                                    opacity: 0.96,
+                                                    scale: 1,
+                                                    filter: "blur(0px)",
+                                                }}
+                                                whileTap={{ scale: 0.985 }}
+                                                exit={{ opacity: 0, y: -18, scale: 0.94, filter: "blur(2px)" }}
+                                                transition={{ duration: 0.35, ease: [0.16, 1, 0.3, 1] }}
+                                                style={{
+                                                    width: "100%",
+                                                    padding: "10px 15px",
+                                                    borderRadius: 16,
+                                                    border: `1px solid ${theme.buttonBorder}`,
+                                                    background: theme.buttonBg,
+                                                    backdropFilter: "blur(14px)",
+                                                    WebkitBackdropFilter: "blur(14px)",
+                                                    textAlign: "left",
+                                                    cursor: "pointer",
+                                                    fontFamily: "inherit",
+                                                    outline: "none",
+                                                    transformOrigin: effectiveSplit ? "left bottom" : "center bottom",
+                                                }}
+                                            >
+                                                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, marginBottom: 3 }}>
+                                                    <p style={{
+                                                        margin: 0,
+                                                        fontSize: 13,
+                                                        fontWeight: 600,
+                                                        color: theme.text,
+                                                        whiteSpace: "nowrap",
+                                                        overflow: "hidden",
+                                                        textOverflow: "ellipsis",
+                                                    }}>
+                                                        {turn.prompt}
+                                                    </p>
+                                                    <span style={{
+                                                        fontSize: 10.5,
+                                                        fontWeight: 600,
+                                                        letterSpacing: "0.04em",
+                                                        textTransform: "uppercase",
+                                                        color: theme.textMuted,
+                                                        padding: "2px 8px",
+                                                        borderRadius: 999,
+                                                        border: `1px solid ${theme.buttonBorder}`,
+                                                        background: "rgba(255,255,255,0.05)",
+                                                        flexShrink: 0,
+                                                    }}>
+                                                        {turn.card?.type ? `${turn.card.type} ↩` : "Restore ↩"}
+                                                    </span>
+                                                </div>
+                                                <p style={{
+                                                    margin: 0,
+                                                    fontSize: 12.5,
+                                                    fontWeight: 400,
+                                                    color: theme.textMuted,
+                                                    lineHeight: 1.38,
+                                                    display: "-webkit-box",
+                                                    WebkitLineClamp: 2,
+                                                    WebkitBoxOrient: "vertical",
+                                                    overflow: "hidden",
+                                                }}>
+                                                    {turn.response}
+                                                </p>
+                                            </motion.button>
+                                        );
+                                    })}
+                                </AnimatePresence>
                             </div>
                         )}
 
@@ -117,8 +189,8 @@ const ChatDisplay = memo(function ChatDisplay({
                                     exit={{ opacity: 0, y: -10, filter: "blur(4px)", scale: 0.98, transition: { duration: 0.15 } }}
                                     transition={{ duration: isInterimTranscript ? 0.18 : 0.45, ease: [0.16, 1, 0.3, 1] }}
                                     style={{
-                                        margin: 0, fontSize: "clamp(22px, 3.5vw, 48px)", color: theme.text,
-                                        fontWeight: 400, letterSpacing: "-0.04em", lineHeight: 1.1,
+                                        margin: 0, fontSize: shouldRenderWidget ? "clamp(19px, 2.8vw, 36px)" : "clamp(22px, 3.5vw, 48px)", color: theme.text,
+                                        fontWeight: 400, letterSpacing: "-0.04em", lineHeight: 1.12,
                                         maxWidth: "min(900px, 92vw)", transformOrigin: effectiveSplit ? "left center" : "center",
                                         wordBreak: "break-word", overflowWrap: "break-word",
                                         fontStyle: isInterimTranscript ? "italic" : "normal",

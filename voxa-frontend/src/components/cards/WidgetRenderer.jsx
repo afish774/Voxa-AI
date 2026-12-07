@@ -141,7 +141,7 @@ const WidgetRenderer = memo(function WidgetRenderer({ card, theme }) {
   return (
     <div style={{
       width: '100%',
-      maxWidth: '100%',
+      maxWidth: 'min(460px, 100%)',
       overflowX: 'clip',
     }}>
       <Suspense fallback={<WidgetSkeleton theme={theme} />}>

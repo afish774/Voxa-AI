@@ -49,11 +49,11 @@ function SettingsDropdown({ theme, isDark, onToggleTheme, onClose, onOpenModal, 
     );
 }
 
-const Navbar = memo(function Navbar({ theme, isDark, onToggleTheme, ribbonSplit, isAppMuted, isCameraMode, onOpenModal, onOpenGuide, canInstallPwa, onInstallPwa, activeModal, onLogout }) {
+const Navbar = memo(function Navbar({ theme, isDark, onToggleTheme, isAppMuted, onOpenModal, onOpenGuide, canInstallPwa, onInstallPwa, activeModal, onLogout }) {
     const [settingsOpen, setSettingsOpen] = useState(false);
     const [hoveredTab, setHoveredTab] = useState(null);
     const settingsRef = useRef(null);
-    const isExpanded = !ribbonSplit && !isCameraMode;
+    const isExpanded = true;
     const isSettingsOpen = settingsOpen && !isAppMuted && isExpanded;
 
     useEffect(() => {
@@ -61,16 +61,16 @@ const Navbar = memo(function Navbar({ theme, isDark, onToggleTheme, ribbonSplit,
         document.addEventListener("mousedown", handler); return () => document.removeEventListener("mousedown", handler);
     }, []);
 
-    const navBtnStyle = (isActive) => ({ position: "relative", background: "none", border: "none", cursor: "pointer", fontSize: "14px", fontWeight: 500, letterSpacing: "0.01em", color: isActive ? theme.text : theme.textMuted, fontFamily: "inherit", padding: "6px 14px", borderRadius: 999, outline: "none", whiteSpace: "nowrap", zIndex: 10, transition: "color 0.2s" });
+    const navBtnStyle = (isActive) => ({ position: "relative", background: "none", border: "none", cursor: "pointer", fontSize: "clamp(12px, 3vw, 14px)", fontWeight: 500, letterSpacing: "0.01em", color: isActive ? theme.text : theme.textMuted, fontFamily: "inherit", padding: "6px clamp(8px, 2.2vw, 14px)", borderRadius: 999, outline: "none", whiteSpace: "nowrap", zIndex: 10, transition: "color 0.2s" });
 
     return (
-        <div style={{ position: "fixed", top: "clamp(16px, 3vh, 24px)", left: 0, right: 0, zIndex: 100, display: "flex", justifyContent: "center", pointerEvents: "none" }}>
-            <motion.nav initial={false} animate={{ width: isExpanded ? "auto" : 44, background: isAppMuted ? "rgba(0,0,0,0.6)" : theme.navBg, borderColor: isAppMuted ? "rgba(255,255,255,0.15)" : theme.navBorder }} transition={{ duration: 0.5, ease: [0.16, 1, 0.3, 1] }} style={{ height: 44, borderRadius: 22, display: "flex", alignItems: "center", pointerEvents: isAppMuted ? "none" : "auto", backdropFilter: "blur(28px) saturate(195%)", WebkitBackdropFilter: "blur(28px) saturate(195%)", boxShadow: isDark ? "inset 0 1px 0.5px rgba(255,255,255,0.26), 0 14px 36px rgba(0,0,0,0.45)" : "inset 0 1px 0.5px rgba(255,255,255,0.92), 0 14px 34px -10px rgba(15,23,42,0.14), 0 0 0 0.5px rgba(15,23,42,0.06)", borderStyle: "solid", borderWidth: 1, overflow: isSettingsOpen ? "visible" : "hidden" }}>
-                <div style={{ display: "flex", alignItems: "center", width: "max-content", padding: "0 7px" }}>
+        <div style={{ position: "fixed", top: "calc(env(safe-area-inset-top, 0px) + clamp(12px, 2.5vh, 22px))", left: 0, right: 0, zIndex: 100, display: "flex", justifyContent: "center", padding: "0 12px", pointerEvents: "none" }}>
+            <motion.nav initial={false} animate={{ width: isExpanded ? "auto" : 44, background: isAppMuted ? "rgba(0,0,0,0.6)" : theme.navBg, borderColor: isAppMuted ? "rgba(255,255,255,0.15)" : theme.navBorder }} transition={{ duration: 0.5, ease: [0.16, 1, 0.3, 1] }} style={{ height: 44, maxWidth: "100%", borderRadius: 22, display: "flex", alignItems: "center", pointerEvents: isAppMuted ? "none" : "auto", backdropFilter: "blur(28px) saturate(195%)", WebkitBackdropFilter: "blur(28px) saturate(195%)", boxShadow: isDark ? "inset 0 1px 0.5px rgba(255,255,255,0.26), 0 14px 36px rgba(0,0,0,0.45)" : "inset 0 1px 0.5px rgba(255,255,255,0.92), 0 14px 34px -10px rgba(15,23,42,0.14), 0 0 0 0.5px rgba(15,23,42,0.06)", borderStyle: "solid", borderWidth: 1, overflow: isSettingsOpen ? "visible" : "hidden" }}>
+                <div style={{ display: "flex", alignItems: "center", width: "max-content", padding: "0 clamp(6px, 1.5vw, 9px)" }}>
                     <div style={{ width: 28, height: 28, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}><VoxaLogo size={28} isDark={isDark} /></div>
                     <motion.div animate={{ opacity: isExpanded ? 1 : 0 }} transition={{ duration: 0.3 }} style={{ display: "flex", alignItems: "center", pointerEvents: isExpanded ? "auto" : "none" }}>
-                        <span style={{ fontSize: 15, fontWeight: 700, letterSpacing: "-0.01em", color: theme.text, whiteSpace: "nowrap", paddingLeft: 10, paddingRight: 10 }}>Voxa</span>
-                        <div style={{ width: 1, height: 16, background: theme.navBorder, margin: "0 12px" }} />
+                        <span style={{ fontSize: "clamp(13.5px, 3.4vw, 15px)", fontWeight: 700, letterSpacing: "-0.01em", color: theme.text, whiteSpace: "nowrap", paddingLeft: "clamp(6px, 1.8vw, 10px)", paddingRight: "clamp(4px, 1.5vw, 10px)" }}>Voxa</span>
+                        <div style={{ width: 1, height: 16, background: theme.navBorder, margin: "0 clamp(4px, 1.8vw, 12px)" }} />
                         <div style={{ display: "flex", gap: "2px", position: "relative" }} onMouseLeave={() => setHoveredTab(null)}>
                             <div style={{ position: "relative" }}>{hoveredTab === "history" && <NavPill theme={theme} />}<button style={navBtnStyle(activeModal === "history" || hoveredTab === "history")} onClick={() => onOpenModal("history")} onMouseEnter={() => setHoveredTab("history")}>History</button></div>
                             <div style={{ position: "relative" }}>{hoveredTab === "profile" && <NavPill theme={theme} />}<button style={navBtnStyle(activeModal === "profile" || hoveredTab === "profile")} onClick={() => onOpenModal("profile")} onMouseEnter={() => setHoveredTab("profile")}>Profile</button></div>

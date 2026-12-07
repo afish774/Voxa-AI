@@ -8,12 +8,14 @@ export const PHASES = {
 };
 
 export const SAMPLE_QUERIES = [
-    "Build a chatbot using Gemini API",
-    "How to integrate Arduino with React?",
-    "What is the weather in Chavakkad?",
-    "Summarize today's top financial news.",
-    "What is a long ball counter formation?",
-    "Write a MERN stack authentication guide.",
+    "What's the weather in Dubai right now?",
+    "Set a timer for 5 minutes",
+    "What's the latest Real Madrid score?",
+    "Convert 100 AED to Indian Rupees",
+    "Give me my morning briefing",
+    "What is Apple's stock price today?",
+    "Show me NASA's astronomy picture of the day",
+    "Generate an image of a futuristic city at sunset",
 ];
 
 export const PHASE_CONFIG = {

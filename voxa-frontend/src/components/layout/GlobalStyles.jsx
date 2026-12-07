@@ -1,8 +1,8 @@
 import React, { memo } from 'react';
 
 const GlobalStyles = memo(function GlobalStyles() {
-    return (
-        <style>{`
+  return (
+    <style>{`
       html, body { margin: 0; padding: 0; background: #000; overscroll-behavior-y: none; }
       * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
       ::-webkit-scrollbar { display: none; }
@@ -11,10 +11,9 @@ const GlobalStyles = memo(function GlobalStyles() {
       input::placeholder, textarea::placeholder { color: rgba(140,140,160,0.45); }
       @keyframes blinkCursor { 0%,100%{opacity:1} 50%{opacity:0} }
       @keyframes dotBeat { 0%,100%{opacity:1;transform:scale(1)} 50%{opacity:0.5;transform:scale(0.8)} }
-      .query-slider-container { margin-top: 6px; height: 32px; }
-      @media (max-aspect-ratio: 3/4), (max-width: 600px) { .query-slider-container { margin-top: 12vh; height: 48px; } }
+      .query-slider-container { margin-top: 6px; height: 38px; }
     `}</style>
-    );
+  );
 });
 
 export default GlobalStyles;

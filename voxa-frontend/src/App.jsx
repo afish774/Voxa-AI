@@ -804,11 +804,19 @@ function VoiceAssistant({ user, onLogout }) {
     }
     try {
       const stream = await navigator.mediaDevices.getDisplayMedia({
-        video: { cursor: 'always' },
+        video: {
+          cursor: 'always',
+          width: { ideal: 1920, max: 1920 },
+          height: { ideal: 1080, max: 1080 },
+          frameRate: { ideal: 10, max: 15 },
+        },
         audio: false,
       });
       const [videoTrack] = stream.getVideoTracks();
       if (videoTrack) {
+        if ('contentHint' in videoTrack) {
+          try { videoTrack.contentHint = 'detail'; } catch { /* ignore */ }
+        }
         videoTrack.onended = () => stopScreenShare();
       }
       screenStreamRef.current = stream;
@@ -817,9 +825,11 @@ function VoiceAssistant({ user, onLogout }) {
         screenVideoRef.current.play().catch(() => {});
       }
       setIsScreenShareMode(true);
+      showToast('Screen sharing active — ask Voxa about your screen.', 'info');
     } catch (err) {
       if (err?.name !== 'AbortError' && err?.name !== 'NotAllowedError') {
         console.error('Screen share failed:', err);
+        showToast('Could not start screen sharing.', 'error');
       }
     }
   }, [showToast, stopScreenShare]);
@@ -1435,7 +1445,9 @@ function VoiceAssistant({ user, onLogout }) {
 
     setActiveThreadId(thread.id);
     activeThreadIdRef.current = thread.id;
-    lastCompletedTurnRef.current = lastTurn ? { prompt: lastTurn.prompt, response: lastTurn.response } : null;
+    lastCompletedTurnRef.current = lastTurn
+      ? { id: lastTurn.id, prompt: lastTurn.prompt, response: lastTurn.response, card: lastTurn.card || null }
+      : null;
     setSessionTurns(earlierTurns);
     setShowGreeting(!lastTurn);
     setShowQuery(Boolean(lastTurn));
@@ -1444,10 +1456,52 @@ function VoiceAssistant({ user, onLogout }) {
     setIsAudioSynced(false);
     setTyping(false);
     setFailedPrompt(null);
-    setCurrentCard(null);
+    setCurrentCard(lastTurn?.card || null);
+    if (lastTurn?.card) setCardSeq((s) => s + 1);
     setCurrentPrompt(lastTurn?.prompt || "");
     setCurrentResponse(lastTurn?.response || "");
   }, [clearSilenceTimers, stopAudioPlayback, stopBargeInMonitor, stopMicMeter]);
+
+  const handleRestoreTurn = useCallback((turn) => {
+    if (!turn || busyRef.current) return;
+    stopBargeInMonitor();
+    stopAudioPlayback();
+    clearSilenceTimers();
+    loopRef.current.isBotSpeaking = false;
+
+    const currentSnapshot = lastCompletedTurnRef.current;
+    setSessionTurns((prev) => {
+      const withoutClicked = prev.filter((item) => item.id !== turn.id);
+      if (
+        currentSnapshot?.prompt
+        && currentSnapshot?.response
+        && currentSnapshot.id !== turn.id
+      ) {
+        const snapshotId = currentSnapshot.id || `turn-${Date.now()}`;
+        return [...withoutClicked.filter((item) => item.id !== snapshotId).slice(-11), { ...currentSnapshot, id: snapshotId }];
+      }
+      return withoutClicked;
+    });
+
+    lastCompletedTurnRef.current = {
+      id: turn.id,
+      prompt: turn.prompt,
+      response: turn.response,
+      card: turn.card || null,
+    };
+    setShowGreeting(false);
+    setShowQuery(true);
+    setRibbonSplit(true);
+    setPhase(PHASES.RESPONDING);
+    setIsInterimTranscript(false);
+    setIsAudioSynced(false);
+    setTyping(false);
+    setFailedPrompt(null);
+    setCurrentPrompt(turn.prompt || "");
+    setCurrentResponse(turn.response || "");
+    setCurrentCard(turn.card || null);
+    if (turn.card) setCardSeq((s) => s + 1);
+  }, [clearSilenceTimers, stopAudioPlayback, stopBargeInMonitor]);
 
   const handleNewThread = useCallback(() => {
     setActiveThreadId(null);
@@ -1541,7 +1595,7 @@ function VoiceAssistant({ user, onLogout }) {
       uploadedImageRef.current = null;
     }
 
-    // Capture from Webcam if Spatial Camera mode is open
+    // Capture crisp frame from Webcam if Spatial Camera mode is open
     if (!finalImage && cameraModeRef.current) {
       try {
         const videoElement = videoRef.current || document.getElementById("voxa-camera-feed");
@@ -1550,20 +1604,24 @@ function VoiceAssistant({ user, onLogout }) {
             captureCanvasRef.current = document.createElement("canvas");
           }
           const canvas = captureCanvasRef.current;
-          const MAX_WIDTH = 512;
+          const MAX_WIDTH = 800;
           const scale = Math.min(1, MAX_WIDTH / videoElement.videoWidth);
           const nextW = Math.round(videoElement.videoWidth * scale);
           const nextH = Math.round(videoElement.videoHeight * scale);
           if (canvas.width !== nextW) canvas.width = nextW;
           if (canvas.height !== nextH) canvas.height = nextH;
           const ctx = canvas.getContext("2d");
-          ctx?.drawImage(videoElement, 0, 0, canvas.width, canvas.height);
-          finalImage = canvas.toDataURL("image/jpeg", 0.4);
+          if (ctx) {
+            ctx.imageSmoothingEnabled = true;
+            ctx.imageSmoothingQuality = "high";
+            ctx.drawImage(videoElement, 0, 0, canvas.width, canvas.height);
+          }
+          finalImage = canvas.toDataURL("image/jpeg", 0.75);
         }
       } catch (err) { console.error("Image capture failed:", err); }
     }
 
-    // Capture crisp frame from Shared Screen if Screen Share mode is active
+    // Capture crisp detail-preserving frame from Shared Screen if Screen Share mode is active
     if (!finalImage && screenShareModeRef.current && screenVideoRef.current?.videoWidth) {
       try {
         const vid = screenVideoRef.current;
@@ -1571,15 +1629,19 @@ function VoiceAssistant({ user, onLogout }) {
           screenCaptureCanvasRef.current = document.createElement("canvas");
         }
         const canvas = screenCaptureCanvasRef.current;
-        const MAX_WIDTH = 1024;
+        const MAX_WIDTH = 1280;
         const scale = Math.min(1, MAX_WIDTH / vid.videoWidth);
         const nextW = Math.round(vid.videoWidth * scale);
         const nextH = Math.round(vid.videoHeight * scale);
         if (canvas.width !== nextW) canvas.width = nextW;
         if (canvas.height !== nextH) canvas.height = nextH;
         const ctx = canvas.getContext("2d");
-        ctx?.drawImage(vid, 0, 0, canvas.width, canvas.height);
-        finalImage = canvas.toDataURL("image/jpeg", 0.65);
+        if (ctx) {
+          ctx.imageSmoothingEnabled = true;
+          ctx.imageSmoothingQuality = "high";
+          ctx.drawImage(vid, 0, 0, canvas.width, canvas.height);
+        }
+        finalImage = canvas.toDataURL("image/jpeg", 0.8);
       } catch (err) { console.error("Screen capture failed:", err); }
     }
 
@@ -1668,8 +1730,10 @@ function VoiceAssistant({ user, onLogout }) {
             latestResponseText = finalText;
             fullResponseTextRef.current = finalText;
             if (finalText) {
-              const completedTurn = { id: `${Date.now()}`, prompt: promptLabel, response: finalText };
-              lastCompletedTurnRef.current = { prompt: promptLabel, response: finalText };
+              const turnCard = isSystemAction ? null : (card || null);
+              const turnId = `${Date.now()}`;
+              const completedTurn = { id: turnId, prompt: promptLabel, response: finalText, card: turnCard };
+              lastCompletedTurnRef.current = completedTurn;
               const fullList = [...sessionTurnsRef.current, completedTurn];
               const saved = upsertThread({ threadId: activeThreadIdRef.current, turns: fullList });
               if (saved.threadId) {
@@ -1683,6 +1747,7 @@ function VoiceAssistant({ user, onLogout }) {
             cardRevealedRef.current = false;
             heldFallbackRevealedRef.current = false;
             lastSyncedLenRef.current = 0;
+            revealPendingCardOnce();
 
             if (isAppMutedRef.current || !finalText) {
               setPhase(PHASES.RESPONDING);
@@ -2084,60 +2149,6 @@ function VoiceAssistant({ user, onLogout }) {
         )}
       </AnimatePresence>
 
-      {(isCameraMode || isScreenShareMode) && (
-        <div
-          className={`voxa-liquid-btn ${isDark ? "voxa-liquid-glass-dark" : "voxa-liquid-glass-light"}`}
-          style={{
-            position: "fixed",
-            top: "calc(env(safe-area-inset-top, 12px) + 64px)",
-            left: "50%",
-            transform: "translateX(-50%)",
-            zIndex: 45,
-            display: "flex",
-            alignItems: "center",
-            gap: 10,
-            padding: "5px 12px",
-            borderRadius: 999,
-            border: isScreenShareMode
-              ? "1px solid rgba(48,209,88,0.45)"
-              : isCameraMode
-                ? "1px solid rgba(167,139,250,0.45)"
-                : `1px solid ${theme.navBorder}`,
-            boxShadow: "0 10px 28px rgba(0,0,0,0.28)",
-          }}
-        >
-          {isCameraMode && (
-            <span style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12, fontWeight: 500, color: theme.text }}>
-              <span style={{ width: 7, height: 7, borderRadius: "50%", background: "#a78bfa", boxShadow: "0 0 8px #a78bfa" }} />
-              Camera On
-            </span>
-          )}
-          {isScreenShareMode && (
-            <>
-              <span style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12, fontWeight: 500, color: theme.text }}>
-                <span style={{ width: 7, height: 7, borderRadius: "50%", background: "#30D158", boxShadow: "0 0 8px #30D158" }} />
-                Screen Shared
-              </span>
-              <button
-                onClick={stopScreenShare}
-                style={{
-                  background: "rgba(244,63,94,0.2)",
-                  border: "1px solid rgba(244,63,94,0.45)",
-                  color: "#fda4af",
-                  borderRadius: 999,
-                  padding: "2px 9px",
-                  fontSize: 11,
-                  fontWeight: 600,
-                  cursor: "pointer",
-                }}
-              >
-                Stop
-              </button>
-            </>
-          )}
-        </div>
-      )}
-
       {showOnboarding && (
         <Suspense fallback={null}>
           <OnboardingModal isOpen={showOnboarding} onClose={handleCloseOnboarding} isDark={isDark} theme={theme} />
@@ -2216,6 +2227,7 @@ function VoiceAssistant({ user, onLogout }) {
           followUps={followUps}
           onFollowUpSelect={handleFollowUpSelect}
           sessionTurns={sessionTurns}
+          onRestoreTurn={handleRestoreTurn}
           failedPrompt={failedPrompt}
           onRetryLast={handleRetryLast}
         />

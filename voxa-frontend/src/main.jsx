@@ -93,6 +93,14 @@ ReactDOM.createRoot(document.getElementById('root')).render(
   </React.StrictMode>
 );
 
+// Silent backend pre-warm on initial page load (wakes Render cold starts before user speaks)
+(function prewarmBackend() {
+  try {
+    const apiBase = (import.meta.env.VITE_API_URL || 'https://voxa-ai-zh5o.onrender.com').replace(/\/+$/, '');
+    fetch(`${apiBase}/health`, { method: 'GET', cache: 'no-store', keepalive: true }).catch(() => {});
+  } catch { /* ignore */ }
+})();
+
 if ('serviceWorker' in navigator && import.meta.env.PROD) {
   window.addEventListener('load', () => {
     navigator.serviceWorker.register('/sw.js').catch(() => {});
