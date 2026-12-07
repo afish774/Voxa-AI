@@ -79,10 +79,13 @@ export const resolveEdgeVoice = (text = '', voicePref = 'female') => {
 
 export const sanitizeForSpeech = (text = '') => {
     return String(text || '')
+        .replace(/\|\|\s*CARD[\s\S]*?(?:\|\||$)/gi, ' ')
         .replace(/```[\s\S]*?```/g, ' code snippet ')
         .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '$1')
         .replace(/https?:\/\/\S+/g, '')
         .replace(/`([^`]+)`/g, '$1')
+        .replace(/[\u2010-\u2015]/g, '-')
+        .replace(/[\u00A0\u202F\u2009]/g, ' ')
         .replace(/[*_~>#]+/g, ' ')
         .replace(/\s+/g, ' ')
         .trim();
@@ -128,7 +131,7 @@ export const getTtsProviderStatus = () => ({
         : 'Groq Orpheus / Browser SpeechSynthesis',
 });
 
-async function synthesizeWithEdgeTts(safeText, voicePref) {
+async function synthesizeWithEdgeTtsOnce(safeText, voicePref) {
     const voice = resolveEdgeVoice(safeText, voicePref);
     const tts = new MsEdgeTTS();
     try {
@@ -156,6 +159,18 @@ async function synthesizeWithEdgeTts(safeText, voicePref) {
         return combined.toString('base64');
     } finally {
         try { tts.close(); } catch { /* ignore */ }
+    }
+}
+
+async function synthesizeWithEdgeTts(safeText, voicePref) {
+    try {
+        return await synthesizeWithEdgeTtsOnce(safeText, voicePref);
+    } catch (firstErr) {
+        if (/no turn\.end received|ECONNRESET|socket|closed/i.test(String(firstErr?.message || ''))) {
+            await new Promise((r) => setTimeout(r, 250));
+            return await synthesizeWithEdgeTtsOnce(safeText, voicePref);
+        }
+        throw firstErr;
     }
 }
 

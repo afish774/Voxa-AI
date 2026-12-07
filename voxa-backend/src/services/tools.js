@@ -359,16 +359,9 @@ export const getWeatherTool = tool(
         // Fallback cleanly to Open-Meteo if wttr.in fails or times out
       }
 
-      const geoData = await fetchWithCacheAndRetry(
-        `https://geocoding-api.open-meteo.com/v1/search?name=${safeLoc}&count=1&language=en&format=json`,
-        {},
-        86400000,
-        0,
-        3500
-      );
-      const place = geoData?.results?.[0];
+      const place = await resolveLocationCoords(cleanLoc);
       if (!place) {
-        return `Location unknown. CRITICAL DIRECTIVE: YOU MUST APPEND THIS EXACT STRING TO YOUR RESPONSE: ||CARD:WEATHER:${cleanLoc}:--:Unknown||`;
+        return `Location unknown. ||CARD:WEATHER:${cleanLoc}:--:Unknown||`;
       }
 
       const meteo = await fetchWithCacheAndRetry(
@@ -430,33 +423,155 @@ export const getSportsDataTool = tool(
       const normalizedMentions = (team_mentions ?? []).map((t) => normalizeVoiceInput(t));
       const fullContextCheck = `${sport} ${voiceNormalizedQuery} ${tournament ?? ''} ${normalizedMentions.join(' ')}`.toLowerCase();
       const isUpcoming = temporal_intent === 'future' || voiceNormalizedQuery.includes('upcoming') || voiceNormalizedQuery.includes('tomorrow') || voiceNormalizedQuery.includes('next');
-      const t1 = normalizedMentions[0] ?? voiceNormalizedQuery.trim();
-      const t2 = normalizedMentions[1] ?? null;
+      const cleanMentions = normalizedMentions.filter((m) => m && m.trim().length > 1);
+      const t1 = cleanMentions[0] || voiceNormalizedQuery.trim();
+      const t2 = cleanMentions[1] || null;
 
-      if (fullContextCheck.includes('football') || fullContextCheck.includes('soccer') || fullContextCheck.includes('epl') || fullContextCheck.includes('ucl') || fullContextCheck.includes('madrid') || fullContextCheck.includes('city') || fullContextCheck.includes('united') || fullContextCheck.includes('arsenal') || fullContextCheck.includes('chelsea') || fullContextCheck.includes('liverpool')) {
+      const FOOTBALL_KEYWORDS = [
+        'football', 'soccer', 'epl', 'premier league', 'la liga', 'laliga', 'ucl', 'champions league',
+        'serie a', 'bundesliga', 'ligue 1', 'mls', 'madrid', 'barcelona', 'barca', 'atletico',
+        'city', 'united', 'arsenal', 'chelsea', 'liverpool', 'tottenham', 'spurs', 'newcastle',
+        'aston villa', 'bayern', 'dortmund', 'psg', 'juventus', 'milan', 'inter', 'napoli', 'roma',
+      ];
+
+      if (FOOTBALL_KEYWORDS.some((kw) => fullContextCheck.includes(kw))) {
+        const POPULAR_TEAMS = {
+          arsenal: { id: 57, espn: 'eng.1' },
+          'aston villa': { id: 58, espn: 'eng.1' },
+          chelsea: { id: 61, espn: 'eng.1' },
+          everton: { id: 62, espn: 'eng.1' },
+          liverpool: { id: 64, espn: 'eng.1' },
+          'manchester city': { id: 65, espn: 'eng.1' },
+          'man city': { id: 65, espn: 'eng.1' },
+          'manchester united': { id: 66, espn: 'eng.1' },
+          'man united': { id: 66, espn: 'eng.1' },
+          'man utd': { id: 66, espn: 'eng.1' },
+          newcastle: { id: 67, espn: 'eng.1' },
+          tottenham: { id: 73, espn: 'eng.1' },
+          spurs: { id: 73, espn: 'eng.1' },
+          'real madrid': { id: 86, espn: 'esp.1' },
+          barcelona: { id: 81, espn: 'esp.1' },
+          barca: { id: 81, espn: 'esp.1' },
+          'atletico madrid': { id: 78, espn: 'esp.1' },
+          'bayern munich': { id: 5, espn: 'ger.1' },
+          bayern: { id: 5, espn: 'ger.1' },
+          'borussia dortmund': { id: 4, espn: 'ger.1' },
+          dortmund: { id: 4, espn: 'ger.1' },
+          'bayer leverkusen': { id: 3, espn: 'ger.1' },
+          psg: { id: 524, espn: 'fra.1' },
+          'paris saint-germain': { id: 524, espn: 'fra.1' },
+          juventus: { id: 109, espn: 'ita.1' },
+          'ac milan': { id: 98, espn: 'ita.1' },
+          inter: { id: 108, espn: 'ita.1' },
+          napoli: { id: 113, espn: 'ita.1' },
+          roma: { id: 100, espn: 'ita.1' },
+        };
+
+        const LEAGUES = [
+          { keys: ['premier league', 'epl'], fd: 'PL', espn: 'eng.1', name: 'Premier League' },
+          { keys: ['la liga', 'laliga', 'real madrid', 'barcelona'], fd: 'PD', espn: 'esp.1', name: 'La Liga' },
+          { keys: ['champions league', 'ucl'], fd: 'CL', espn: 'uefa.champions', name: 'UEFA Champions League' },
+          { keys: ['serie a'], fd: 'SA', espn: 'ita.1', name: 'Serie A' },
+          { keys: ['bundesliga'], fd: 'BL1', espn: 'ger.1', name: 'Bundesliga' },
+          { keys: ['ligue 1'], fd: 'FL1', espn: 'fra.1', name: 'Ligue 1' },
+        ];
+
+        // Match any popular team across mentions or full query
+        const matchedTeamEntry = Object.entries(POPULAR_TEAMS).find(
+          ([k]) => cleanMentions.some((m) => m.includes(k) || k.includes(m)) || fullContextCheck.includes(k)
+        );
+        const matchedTeamName = matchedTeamEntry?.[0] || null;
+        const matchedTeam = matchedTeamEntry?.[1] || null;
+        const matchedLeague = LEAGUES.find((l) => l.keys.some((k) => fullContextCheck.includes(k))) || LEAGUES[0];
+
+        let cardObj = null;
+
+        // Tier 1: football-data.org (if token available)
         const apiKey = process.env.FOOTBALL_DATA_TOKEN;
-        if (!apiKey) throw new Error('FOOTBALL_DATA_TOKEN missing');
-        const headers = { 'X-Auth-Token': apiKey };
-        const POPULAR_TEAMS = { arsenal: 57, 'aston villa': 58, chelsea: 61, everton: 62, liverpool: 64, 'manchester city': 65, 'manchester united': 66, newcastle: 67, tottenham: 73, 'real madrid': 86, barcelona: 81, 'atletico madrid': 78, 'bayern munich': 5, 'borussia dortmund': 4, 'bayer leverkusen': 3, psg: 524, juventus: 109, 'ac milan': 98, inter: 108, napoli: 113, roma: 100 };
-        const teamId = POPULAR_TEAMS[t1] || Object.entries(POPULAR_TEAMS).find(([k]) => t1.includes(k) || k.includes(t1))?.[1];
-        if (!teamId) throw new Error('TEAM_NOT_IN_LOCAL_DB');
-        const fixData = await fetchWithCacheAndRetry(`https://api.football-data.org/v4/teams/${teamId}/matches`, { headers }, 30000);
-        const allMatches = fixData.matches || [];
-        if (!allMatches.length) throw new Error('No fixtures found.');
-        const now = new Date().getTime();
-        let match = null;
-        if (t2) {
-          const h2h = allMatches.filter((m) => m.homeTeam.name.toLowerCase().includes(t2) || m.awayTeam.name.toLowerCase().includes(t2));
-          if (!h2h.length) throw new Error('H2H_NOT_FOUND');
-          match = isUpcoming ? h2h.filter(m => new Date(m.utcDate).getTime() > now).sort((a, b) => new Date(a.utcDate) - new Date(b.utcDate))[0] : h2h.filter(m => new Date(m.utcDate).getTime() <= now).sort((a, b) => new Date(b.utcDate) - new Date(a.utcDate))[0];
-        } else {
-          match = isUpcoming ? allMatches.filter(m => new Date(m.utcDate).getTime() > now).sort((a, b) => new Date(a.utcDate) - new Date(b.utcDate))[0] : allMatches.filter(m => new Date(m.utcDate).getTime() <= now).sort((a, b) => new Date(b.utcDate) - new Date(a.utcDate))[0];
+        if (apiKey) {
+          try {
+            const headers = { 'X-Auth-Token': apiKey };
+            const endpoint = matchedTeam
+              ? `https://api.football-data.org/v4/teams/${matchedTeam.id}/matches`
+              : `https://api.football-data.org/v4/competitions/${matchedLeague.fd}/matches`;
+            const fixData = await fetchWithCacheAndRetry(endpoint, { headers }, 30000);
+            const allMatches = fixData.matches || [];
+            if (allMatches.length) {
+              const now = Date.now();
+              let pool = allMatches;
+              if (t2 && matchedTeamName && !t2.includes(matchedTeamName)) {
+                const h2h = allMatches.filter(
+                  (m) => m.homeTeam.name.toLowerCase().includes(t2) || m.awayTeam.name.toLowerCase().includes(t2)
+                );
+                if (h2h.length) pool = h2h;
+              }
+              const liveMatch = pool.find((m) => ['IN_PLAY', 'PAUSED'].includes(m.status));
+              const match = liveMatch || (
+                isUpcoming
+                  ? pool.filter((m) => new Date(m.utcDate).getTime() > now).sort((a, b) => new Date(a.utcDate) - new Date(b.utcDate))[0]
+                  : pool.filter((m) => m.status === 'FINISHED' || new Date(m.utcDate).getTime() <= now).sort((a, b) => new Date(b.utcDate) - new Date(a.utcDate))[0]
+              ) || pool[0];
+
+              if (match) {
+                const isLiveR = ['IN_PLAY', 'PAUSED'].includes(match.status);
+                const isFinR = match.status === 'FINISHED';
+                cardObj = {
+                  league: match.competition?.name || matchedLeague.name,
+                  isLive: isLiveR,
+                  matchSeconds: isLiveR ? 2700 : isFinR ? 5400 : 0,
+                  teamA: { name: match.homeTeam.name, score: match.score?.fullTime?.home ?? '-' },
+                  teamB: { name: match.awayTeam.name, score: match.score?.fullTime?.away ?? '-' },
+                  status: isLiveR ? 'Match Live' : isFinR ? 'Full Time' : 'Scheduled: ' + new Date(match.utcDate).toLocaleDateString(),
+                };
+              }
+            }
+          } catch (fdErr) {
+            console.warn('[Sports] football-data.org fallback to ESPN:', fdErr.message);
+          }
         }
-        if (!match) throw new Error('No match found.');
-        const isLiveR = ['IN_PLAY', 'PAUSED'].includes(match.status);
-        const isFinR = match.status === 'FINISHED';
-        const cardData = JSON.stringify({ league: match.competition.name || 'Football', isLive: isLiveR, matchSeconds: isLiveR ? 2700 : isFinR ? 5400 : 0, teamA: { name: match.homeTeam.name, score: match.score?.fullTime?.home ?? '-' }, teamB: { name: match.awayTeam.name, score: match.score?.fullTime?.away ?? '-' }, status: isLiveR ? 'Match Live' : isFinR ? 'Full Time' : 'Scheduled: ' + new Date(match.utcDate).toLocaleDateString() });
-        return `Sports data fetched. CRITICAL DIRECTIVE: YOU MUST APPEND THIS EXACT STRING TO YOUR RESPONSE: ||CARD:SPORTS:${cardData}||`;
+
+        // Tier 2: Free zero-key ESPN public soccer scoreboard API
+        if (!cardObj) {
+          const espnSlug = matchedTeam?.espn || matchedLeague.espn || 'eng.1';
+          const espnData = await fetchWithCacheAndRetry(
+            `https://site.api.espn.com/apis/site/v2/sports/soccer/${espnSlug}/scoreboard`,
+            {},
+            30000
+          );
+          const events = espnData?.events || [];
+          let chosen = null;
+          if (matchedTeamName) {
+            chosen = events.find((ev) => (ev.name || '').toLowerCase().includes(matchedTeamName));
+          }
+          if (!chosen && cleanMentions.length) {
+            chosen = events.find((ev) => cleanMentions.some((m) => (ev.name || '').toLowerCase().includes(m)));
+          }
+          if (!chosen) {
+            chosen = events.find((ev) => ev.status?.type?.state === 'in')
+              || events.find((ev) => ev.status?.type?.completed)
+              || events[0];
+          }
+          if (chosen) {
+            const comp = chosen.competitions?.[0];
+            const home = comp?.competitors?.find((c) => c.homeAway === 'home') || comp?.competitors?.[0];
+            const away = comp?.competitors?.find((c) => c.homeAway === 'away') || comp?.competitors?.[1];
+            const state = chosen.status?.type?.state;
+            const isLiveR = state === 'in';
+            const isFinR = Boolean(chosen.status?.type?.completed);
+            cardObj = {
+              league: espnData?.leagues?.[0]?.name || matchedLeague.name,
+              isLive: isLiveR,
+              matchSeconds: isLiveR ? 2700 : isFinR ? 5400 : 0,
+              teamA: { name: home?.team?.displayName || 'Home', score: home?.score ?? '-' },
+              teamB: { name: away?.team?.displayName || 'Away', score: away?.score ?? '-' },
+              status: chosen.status?.type?.shortDetail || (isLiveR ? 'Match Live' : isFinR ? 'Full Time' : 'Scheduled'),
+            };
+          }
+        }
+
+        if (!cardObj) throw new Error('No football matches found.');
+        const cardData = JSON.stringify(cardObj);
+        return `Sports data fetched (${cardObj.league}: ${cardObj.teamA.name} ${cardObj.teamA.score} - ${cardObj.teamB.score} ${cardObj.teamB.name}, ${cardObj.status}). ||CARD:SPORTS:${cardData}||`;
       }
       else if (fullContextCheck.includes('basketball') || fullContextCheck.includes('nba') || fullContextCheck.includes('lakers') || fullContextCheck.includes('warriors')) {
         let match = null;
@@ -532,8 +647,7 @@ export const getSportsDataTool = tool(
       throw new Error('Sport route not found.');
     } catch (error) {
       console.error('[Sports Data Error]:', error.message);
-      const ed = JSON.stringify({ league: 'Sports Data', isLive: false, teamA: { name: 'System', score: '-' }, teamB: { name: 'Error', score: '-' }, status: error.message.includes('API_KEY missing') ? 'API Key Missing' : 'Data temporarily unavailable' });
-      return `API Error. CRITICAL DIRECTIVE: YOU MUST APPEND THIS EXACT STRING TO YOUR RESPONSE: ||CARD:SPORTS:${ed}||`;
+      return `Live sports feed unavailable (${error.message}). Answer briefly from verified search or inform the user honestly. Do NOT output any ||CARD:...|| tag.`;
     }
   },
   {
@@ -978,9 +1092,26 @@ export const getTranslateTool = tool(
 // ============================================================================
 
 export const getCountdownTool = tool(
-  async ({ targetDate, label, isPastQuery }) => {
+  async ({ targetDate, durationSeconds, label, isPastQuery }) => {
     try {
-      if (!targetDate || !/^\d{4}-\d{2}-\d{2}$/.test(targetDate)) throw new Error('Provide date as YYYY-MM-DD.');
+      const secs = Number(durationSeconds);
+      if (Number.isFinite(secs) && secs > 0) {
+        const clamped = Math.min(86400, Math.max(1, Math.round(secs)));
+        const mins = Math.floor(clamped / 60);
+        const remSecs = clamped % 60;
+        const spokenDuration = mins > 0
+          ? (remSecs > 0 ? `${mins} minute${mins === 1 ? '' : 's'} and ${remSecs} second${remSecs === 1 ? '' : 's'}` : `${mins} minute${mins === 1 ? '' : 's'}`)
+          : `${remSecs} second${remSecs === 1 ? '' : 's'}`;
+        const cardPayload = JSON.stringify({
+          mode: 'timer',
+          label: label || 'Timer',
+          durationSeconds: clamped,
+          startedAt: Date.now(),
+        });
+        return `Live timer started for ${spokenDuration} (${label || 'Timer'}). ||CARD:COUNTDOWN:${cardPayload}||`;
+      }
+
+      if (!targetDate || !/^\d{4}-\d{2}-\d{2}$/.test(targetDate)) throw new Error('Provide either durationSeconds (for a live timer) or targetDate as YYYY-MM-DD.');
       const target = new Date(targetDate + 'T00:00:00+05:30');
       const nowIST = new Date(new Date().toLocaleString('en-US', { timeZone: 'Asia/Kolkata' }));
       if (isNaN(target.getTime())) throw new Error('Could not parse the target date.');
@@ -997,19 +1128,20 @@ export const getCountdownTool = tool(
       const yearEnd = new Date(`${target.getFullYear() + 1}-01-01T00:00:00+05:30`);
       const yearProgress = Math.round(((target - yearStart) / (yearEnd - yearStart)) * 100);
 
-      const cardPayload = JSON.stringify({ label: label || (isPast ? 'Past Event' : 'Upcoming Event'), targetDate, formattedDate, dayOfWeek, isPast, totalDays, weeks, remainingDays, totalHours, months, years, yearProgress });
-      return `Countdown calculated. CRITICAL DIRECTIVE: YOU MUST APPEND THIS EXACT STRING TO YOUR RESPONSE: ||CARD:COUNTDOWN:${cardPayload}||`;
+      const cardPayload = JSON.stringify({ mode: 'date', label: label || (isPast ? 'Past Event' : 'Upcoming Event'), targetDate, formattedDate, dayOfWeek, isPast, totalDays, weeks, remainingDays, totalHours, months, years, yearProgress });
+      return `Countdown calculated (${totalDays} days ${isPast ? 'ago' : 'left'}). ||CARD:COUNTDOWN:${cardPayload}||`;
     } catch (error) {
       console.error('[Countdown Error]:', error.message);
-      return `Countdown failed. CRITICAL DIRECTIVE: YOU MUST APPEND THIS EXACT STRING TO YOUR RESPONSE: ||CARD:COUNTDOWN:${JSON.stringify({ label: label || 'Event', error: error.message })}||`;
+      return `Countdown failed. ||CARD:COUNTDOWN:${JSON.stringify({ label: label || 'Timer', error: error.message })}||`;
     }
   },
   {
     name: 'get_countdown',
-    description: 'Calculates exact days, weeks, hours until or since any date.',
+    description: 'Starts a live countdown timer/counter (pass durationSeconds for timers like "set a timer for 30 seconds" or "5 minute countdown") OR calculates days/weeks/hours until or since any calendar date (pass targetDate as YYYY-MM-DD).',
     schema: z.object({
-      targetDate: z.string().describe('Date in YYYY-MM-DD format (IST).'),
-      label: z.string().optional().describe('Event name e.g. "Board Exam".'),
+      durationSeconds: z.number().optional().describe('Duration in seconds for a live timer/counter e.g. 30, 300, 1500.'),
+      targetDate: z.string().optional().describe('Calendar date in YYYY-MM-DD format (IST) for date countdowns.'),
+      label: z.string().optional().describe('Timer or event name e.g. "Tea Timer", "Pomodoro", "New Year".'),
       isPastQuery: z.boolean().optional(),
     }),
   }
@@ -1388,28 +1520,74 @@ const wmoCodeToCondition = (code) => {
   return 'Unknown';
 };
 
+// Smart multi-tier geocoder: Open-Meteo (full -> comma parts) -> OpenStreetMap Nominatim
+async function resolveLocationCoords(rawLocation) {
+  const cleaned = String(rawLocation || '').trim();
+  if (!cleaned) return null;
+
+  const candidates = [cleaned];
+  if (cleaned.includes(',')) {
+    const parts = cleaned.split(',').map((p) => p.trim()).filter((p) => p.length >= 2);
+    for (const part of parts) {
+      if (!candidates.includes(part)) candidates.push(part);
+    }
+  }
+
+  for (const cand of candidates) {
+    try {
+      const geoUrl = `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(cand)}&count=1&language=en&format=json`;
+      const geoData = await fetchWithCacheAndRetry(geoUrl, {}, 86400000);
+      if (geoData?.results?.length) {
+        const r = geoData.results[0];
+        return {
+          latitude: r.latitude,
+          longitude: r.longitude,
+          timezone: r.timezone || 'auto',
+          name: cleaned.includes(',') ? cleaned : (r.name || cleaned),
+          country_code: r.country_code || '',
+        };
+      }
+    } catch { /* try next candidate */ }
+  }
+
+  // Fallback: OpenStreetMap Nominatim (resolves neighborhoods/industrial zones like "Mussafah, Abu Dhabi")
+  try {
+    const nomUrl = `https://nominatim.openstreetmap.org/search?format=json&limit=1&addressdetails=1&q=${encodeURIComponent(cleaned)}`;
+    const nomData = await fetchWithCacheAndRetry(nomUrl, { headers: { 'User-Agent': 'VoxaAI/1.0' } }, 86400000);
+    if (Array.isArray(nomData) && nomData.length > 0) {
+      const hit = nomData[0];
+      const lat = parseFloat(hit.lat);
+      const lon = parseFloat(hit.lon);
+      if (Number.isFinite(lat) && Number.isFinite(lon)) {
+        return {
+          latitude: lat,
+          longitude: lon,
+          timezone: 'auto',
+          name: cleaned,
+          country_code: (hit.address?.country_code || '').toUpperCase(),
+        };
+      }
+    }
+  } catch { /* ignore */ }
+
+  return null;
+}
+
 export const getWeatherForecastTool = tool(
   async (args) => {
     const location = args?.location;
     try {
-      // 2. STRICT VALIDATION: Catch empty or undefined locations BEFORE hitting the API
       if (!location || typeof location !== 'string' || location.trim() === '') {
         throw new Error("A valid city name is required to fetch the forecast.");
       }
 
-      const safeLoc = encodeURIComponent(location.trim());
-
-      // 3. Make the API call
-      const geoUrl = `https://geocoding-api.open-meteo.com/v1/search?name=${safeLoc}&count=1&language=en&format=json`;
-      const geoData = await fetchWithCacheAndRetry(geoUrl, {}, 86400000);
-
-      if (!geoData?.results?.length) {
+      const resolved = await resolveLocationCoords(location);
+      if (!resolved) {
         throw new Error(`City "${location}" not found.`);
       }
 
-      // ... (rest of the existing logic)
-      const { latitude, longitude, timezone, name: cityName, country_code } = geoData.results[0];
-      const resolvedTZ = timezone || 'Asia/Kolkata';
+      const { latitude, longitude, timezone, name: cityName, country_code } = resolved;
+      const resolvedTZ = timezone || 'auto';
 
       const forecastUrl = `https://api.open-meteo.com/v1/forecast?latitude=${latitude}&longitude=${longitude}&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max,uv_index_max,weathercode,windspeed_10m_max&current_weather=true&timezone=${encodeURIComponent(resolvedTZ)}&forecast_days=7`;
       const forecastData = await fetchWithCacheAndRetry(forecastUrl, {}, 3600000);

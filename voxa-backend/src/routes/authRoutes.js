@@ -19,9 +19,12 @@ const router = express.Router();
 // ═══════════════════════════════════════════════════════════════════════════════
 
 // 🌟 SPRINT 2 FIX: Externalize hardcoded URLs to environment variables.
-// Add CLIENT_URL and BACKEND_URL to your .env / Render dashboard.
-const CLIENT_URL = process.env.CLIENT_URL || 'https://voxa-ai-git-main-afishmv-7650s-projects.vercel.app';
-const BACKEND_URL = process.env.BACKEND_URL || 'https://voxa-ai-zh5o.onrender.com';
+// Add CLIENT_URL and BACKEND_URL to your .env / Hugging Face Spaces Secrets.
+const CLIENT_URL = (process.env.CLIENT_URL || 'https://voxa-ai-chi.vercel.app').replace(/\/+$/, '');
+const BACKEND_URL = (
+    process.env.BACKEND_URL
+    || (process.env.SPACE_HOST ? `https://${process.env.SPACE_HOST}` : 'https://voxa-ai-zh5o.onrender.com')
+).replace(/\/+$/, '');
 
 // 🛠️ SURGICAL FIX: [V-02] Fail hard at boot if JWT_SECRET is missing
 if (!process.env.JWT_SECRET) {

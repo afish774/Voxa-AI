@@ -3,11 +3,20 @@ import dotenv from 'dotenv';
 
 dotenv.config();
 
+const DEPRECATED_VISION_RE = /llama-4-scout|llama-4-maverick|llama-3\.2-.*vision/i;
+const resolveVisionModel = (val) => {
+    const clean = String(val || '').trim();
+    if (!clean || DEPRECATED_VISION_RE.test(clean)) return 'qwen/qwen3.8-27b';
+    return clean;
+};
+
+const UNIFIED_CHAT_MODEL = process.env.GROQ_CHAT_MODEL || 'openai/gpt-oss-20b';
+
 const DEFAULT_GROQ_MODELS = {
-    chat: process.env.GROQ_CHAT_MODEL || 'openai/gpt-oss-120b',
-    vision: process.env.GROQ_VISION_MODEL || 'meta-llama/llama-4-scout-17b-16e-instruct',
-    visionFallback: process.env.GROQ_VISION_FALLBACK_MODEL || 'meta-llama/llama-4-scout-17b-16e-instruct',
-    fast: process.env.GROQ_FAST_MODEL || 'openai/gpt-oss-20b',
+    chat: UNIFIED_CHAT_MODEL,
+    vision: resolveVisionModel(process.env.GROQ_VISION_MODEL),
+    visionFallback: resolveVisionModel(process.env.GROQ_VISION_FALLBACK_MODEL),
+    fast: UNIFIED_CHAT_MODEL,
 };
 
 export const GROQ_MODELS = Object.freeze({ ...DEFAULT_GROQ_MODELS });
@@ -129,7 +138,7 @@ export const createGroqPool = ({
                 apiKey: slot.key,
                 model: models.chat,
                 temperature: 0.25,
-                maxTokens: Number(process.env.GROQ_CHAT_MAX_TOKENS) || 1024,
+                maxTokens: Number(process.env.GROQ_CHAT_MAX_TOKENS) || 700,
                 maxRetries: 0,
                 timeout: 14000,
             });

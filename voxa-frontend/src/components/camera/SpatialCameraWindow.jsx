@@ -15,7 +15,8 @@ const SpatialCameraWindow = memo(function SpatialCameraWindow({ isActive, onClos
     const [currentMood, setCurrentMood] = useState("neutral");
     const [hasMultipleCameras, setHasMultipleCameras] = useState(false);
     const [facingMode, setFacingMode] = useState("user");
-    const scanIntervalRef = useRef(null);
+    const [cameraError, setCameraError] = useState(null);
+    const scanTimerRef = useRef(null);
     const scanCanvasRef = useRef(null);
     const mountedRef = useRef(true);
 
@@ -39,48 +40,93 @@ const SpatialCameraWindow = memo(function SpatialCameraWindow({ isActive, onClos
         let stream = null;
         let cancelled = false;
 
-        if (isActive && navigator.mediaDevices?.getUserMedia) {
-            navigator.mediaDevices.getUserMedia({ video: { facingMode } })
-                .then((s) => {
-                    if (cancelled) {
-                        s.getTracks().forEach(track => track.stop());
-                        return;
-                    }
-                    stream = s;
-                    if (videoRef.current) videoRef.current.srcObject = s;
-                    checkHardwareDevices();
-                })
-                .catch((err) => console.error("Webcam error:", err));
-        }
+        const startCamera = async () => {
+            if (!isActive) return;
+            if (!navigator.mediaDevices?.getUserMedia) {
+                if (mountedRef.current) setCameraError("Camera unavailable");
+                return;
+            }
+            if (mountedRef.current) setCameraError(null);
+            try {
+                let s;
+                try {
+                    s = await navigator.mediaDevices.getUserMedia({
+                        video: {
+                            facingMode,
+                            width: { ideal: 1280 },
+                            height: { ideal: 720 },
+                            frameRate: { ideal: 24, max: 30 },
+                        },
+                        audio: false,
+                    });
+                } catch {
+                    s = await navigator.mediaDevices.getUserMedia({ video: { facingMode }, audio: false });
+                }
+                if (cancelled) {
+                    s.getTracks().forEach(track => track.stop());
+                    return;
+                }
+                stream = s;
+                if (videoRef.current) {
+                    videoRef.current.srcObject = s;
+                    videoRef.current.play().catch(() => {});
+                }
+                checkHardwareDevices();
+            } catch (err) {
+                if (!cancelled && mountedRef.current) {
+                    const denied = err?.name === "NotAllowedError" || err?.name === "PermissionDeniedError";
+                    setCameraError(denied ? "Camera permission denied" : "Camera unavailable");
+                }
+            }
+        };
+
+        startCamera();
+
         return () => {
             cancelled = true;
             if (stream) stream.getTracks().forEach(track => track.stop());
-            if (scanIntervalRef.current) clearInterval(scanIntervalRef.current);
+            if (scanTimerRef.current) clearTimeout(scanTimerRef.current);
         };
     }, [isActive, facingMode, videoRef, checkHardwareDevices]);
 
     useEffect(() => {
-        if (!isActive) return;
+        if (!isActive || cameraError) return;
 
+        let cancelled = false;
         let inFlight = false;
-        const abortController = new AbortController();
+        let failStreak = 0;
+        let activeController = null;
 
-        scanIntervalRef.current = setInterval(async () => {
-            if (document.hidden || inFlight || !videoRef.current || videoRef.current.readyState < 2) return;
+        const scheduleNext = (delayMs) => {
+            if (cancelled) return;
+            scanTimerRef.current = setTimeout(runScan, delayMs);
+        };
+
+        const runScan = async () => {
+            if (cancelled) return;
+            if (document.hidden || inFlight || !videoRef.current || videoRef.current.readyState < 2) {
+                scheduleNext(4000);
+                return;
+            }
 
             if (!scanCanvasRef.current) {
                 const c = document.createElement("canvas");
-                c.width = 400;
-                c.height = 300;
+                c.width = 320;
+                c.height = 240;
                 scanCanvasRef.current = c;
             }
             const canvas = scanCanvasRef.current;
             const ctx = canvas.getContext("2d");
-            if (!ctx) return;
+            if (!ctx) {
+                scheduleNext(4000);
+                return;
+            }
             ctx.drawImage(videoRef.current, 0, 0, canvas.width, canvas.height);
 
-            const base64Frame = canvas.toDataURL("image/jpeg", 0.5);
+            const base64Frame = canvas.toDataURL("image/jpeg", 0.55);
             inFlight = true;
+            activeController = new AbortController();
+            const timeoutId = setTimeout(() => activeController?.abort(), 6000);
 
             try {
                 const formData = new FormData();
@@ -89,31 +135,40 @@ const SpatialCameraWindow = memo(function SpatialCameraWindow({ isActive, onClos
                 const response = await fetch("https://afishskibidisigma-voxa-emotion-engine.hf.space/analyze/vision", {
                     method: "POST",
                     body: formData,
-                    signal: abortController.signal,
+                    signal: activeController.signal,
                 });
 
-                if (!response.ok) return;
-
-                const data = await response.json();
-
-                if (data.success && data.dominant_emotion && mountedRef.current) {
-                    setCurrentMood(data.dominant_emotion);
-                    if (onEmotionDetected) onEmotionDetected(data.dominant_emotion);
+                if (!response.ok) {
+                    failStreak = Math.min(failStreak + 1, 5);
+                } else {
+                    const data = await response.json();
+                    failStreak = 0;
+                    if (data.success && data.dominant_emotion && mountedRef.current) {
+                        setCurrentMood(data.dominant_emotion);
+                        if (onEmotionDetected) onEmotionDetected(data.dominant_emotion);
+                    }
                 }
-            } catch (error) {
-                if (error?.name !== 'AbortError') {
-                    console.error("Failed to reach Python Emotion Engine:", error);
+            } catch {
+                if (!cancelled) {
+                    failStreak = Math.min(failStreak + 1, 5);
                 }
             } finally {
+                clearTimeout(timeoutId);
                 inFlight = false;
+                // Healthy: 4s cadence; backing off smoothly on unreachable Space (8s -> 16s -> 32s -> 60s)
+                const nextDelay = failStreak === 0 ? 4000 : Math.min(60000, 4000 * (2 ** failStreak));
+                scheduleNext(nextDelay);
             }
-        }, 3000);
+        };
+
+        scheduleNext(2500);
 
         return () => {
-            abortController.abort();
-            if (scanIntervalRef.current) clearInterval(scanIntervalRef.current);
+            cancelled = true;
+            activeController?.abort();
+            if (scanTimerRef.current) clearTimeout(scanTimerRef.current);
         };
-    }, [isActive, onEmotionDetected, videoRef]);
+    }, [isActive, cameraError, onEmotionDetected, videoRef]);
 
     const toggleCamera = () => setFacingMode(prev => prev === "user" ? "environment" : "user");
 
@@ -163,8 +218,17 @@ const SpatialCameraWindow = memo(function SpatialCameraWindow({ isActive, onClos
                             </motion.button>
                         </div>
 
+                        {cameraError && (
+                            <div style={{ position: "absolute", inset: 0, zIndex: 5, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", padding: 16, textAlign: "center", background: "rgba(10,10,15,0.88)", color: "rgba(255,255,255,0.85)", fontSize: 12, fontWeight: 500, gap: 6 }}>
+                                <span style={{ color: "#fb7185", fontWeight: 600 }}>{cameraError}</span>
+                                <span style={{ fontSize: 11, color: "rgba(255,255,255,0.5)" }}>Allow webcam access in browser settings.</span>
+                            </div>
+                        )}
+
                         {/* Scanner Laser */}
-                        <motion.div animate={{ y: ["-10%", "600%", "-10%"] }} transition={{ duration: 4, ease: "linear", repeat: Infinity }} style={{ position: "absolute", top: "10%", left: 0, right: 0, height: 2, background: "linear-gradient(90deg, transparent, rgba(255,255,255,0.8), transparent)", boxShadow: `0 0 20px 2px ${EMOTION_AURA[currentMood] || "rgba(255,255,255,0.6)"}` }} />
+                        {!cameraError && (
+                            <motion.div animate={{ y: ["-10%", "600%", "-10%"] }} transition={{ duration: 4, ease: "linear", repeat: Infinity }} style={{ position: "absolute", top: "10%", left: 0, right: 0, height: 2, background: "linear-gradient(90deg, transparent, rgba(255,255,255,0.8), transparent)", boxShadow: `0 0 20px 2px ${EMOTION_AURA[currentMood] || "rgba(255,255,255,0.6)"}` }} />
+                        )}
                     </motion.div>
                 </motion.div>
             )}
