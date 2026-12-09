@@ -110,7 +110,7 @@ const IconArrowRight = () => <svg width="18" height="18" viewBox="0 0 24 24" fil
 
 const AmbientMeshBackground = memo(function AmbientMeshBackground({ palette }) {
     return (
-        <div style={{ position: "fixed", inset: 0, overflow: "hidden", pointerEvents: "none", zIndex: 0, backgroundColor: palette.meshBg, transition: "background-color 0.6s ease" }}>
+        <div style={{ position: "fixed", top: 0, left: 0, width: "100%", height: "100lvh", minHeight: "100vh", overflow: "hidden", pointerEvents: "none", zIndex: 0, backgroundColor: palette.meshBg, transition: "background-color 0.6s ease", transform: "translate3d(0, 0, 0)", backfaceVisibility: "hidden" }}>
             <div style={{ position: "absolute", top: "-15%", left: "-5%", width: "65vw", height: "65vw", background: palette.meshTopTint, borderRadius: "50%" }} />
             <div style={{ position: "absolute", bottom: "0%", right: "-10%", width: "70vw", height: "70vw", background: palette.meshBottomTint, borderRadius: "50%" }} />
             <motion.div
@@ -632,8 +632,8 @@ const StickyTimeline = memo(function StickyTimeline({ palette, isDark }) {
                                             playsInline
                                             style={{ width: "100%", height: "100%", objectFit: "cover", borderRadius: 16, display: "block" }}
                                         >
-                                            {activeVideo.webm && <source src={activeVideo.webm} type="video/webm" />}
                                             {activeVideo.mp4 && <source src={activeVideo.mp4} type="video/mp4" />}
+                                            {activeVideo.webm && <source src={activeVideo.webm} type="video/webm" />}
                                         </video>
                                         <div
                                             style={{
@@ -717,7 +717,7 @@ const UnifiedModelsVisualizer = memo(function UnifiedModelsVisualizer({ palette,
 
 const FeaturesSection = memo(function FeaturesSection({ palette, isDark }) {
     return (
-        <section id="features" style={{ padding: "clamp(64px, 9vh, 148px) clamp(16px, 5vw, 24px)", background: "transparent", position: "relative", zIndex: 10, contain: "layout paint style" }}>
+        <section id="features" style={{ padding: "clamp(64px, 9vh, 148px) clamp(16px, 5vw, 24px)", background: "transparent", position: "relative", zIndex: 10 }}>
             <div style={{ maxWidth: 1200, margin: "0 auto" }}>
                 <div style={{ textAlign: "center", marginBottom: "clamp(36px, 6vw, 80px)" }}>
                     <h2 style={{ fontSize: "clamp(32px, 8vw, 56px)", fontWeight: 700, color: palette.textMain, letterSpacing: "-0.04em", margin: "0 0 12px 0" }}>Beyond a text box.</h2>
@@ -914,7 +914,7 @@ const SplitPaneFAQ = memo(function SplitPaneFAQ({ palette, isDark }) {
 const FinalCTA = memo(function FinalCTA({ onLaunch, palette, isDark }) {
     const primaryGlass = isDark ? "voxa-liquid-glass-primary-dark" : "voxa-liquid-glass-primary-light";
     return (
-        <section style={{ padding: "clamp(64px, 9vh, 148px) clamp(16px, 5vw, 24px)", textAlign: "center", background: palette.ctaSectionBg, position: "relative", zIndex: 10, overflow: "hidden", contain: "layout paint style" }}>
+        <section style={{ padding: "clamp(64px, 9vh, 148px) clamp(16px, 5vw, 24px)", textAlign: "center", background: palette.ctaSectionBg, position: "relative", zIndex: 10, overflowX: "clip" }}>
             <div style={{ position: "absolute", top: "50%", left: "50%", transform: "translate(-50%, -50%)", width: "85vw", height: "45vw", background: "radial-gradient(ellipse, rgba(219, 39, 119, 0.06) 0%, rgba(219, 39, 119, 0.015) 40%, transparent 70%)", pointerEvents: "none", zIndex: 0 }} />
             <div style={{ position: "relative", zIndex: 2 }}>
                 <p style={{ color: palette.primary, fontWeight: 700, fontSize: "clamp(12px, 3vw, 14px)", marginBottom: 16, textTransform: "uppercase", letterSpacing: "0.15em" }}>Ready to get started?</p>
@@ -1076,8 +1076,8 @@ export default function LandingPage({ onLaunch }) {
                                 </motion.button>
                             </motion.div>
                         </motion.div>
-                        <motion.div style={{ position: "relative", y: videoContainerY, scale: videoContainerScale, width: "100%", maxWidth: 1120, padding: "clamp(56px, 7.5dvh, 76px) clamp(12px, 4vw, 20px) 0", zIndex: 10, willChange: "transform", display: "flex", flexDirection: "column", alignItems: "center" }}>
-                            <div style={{ width: "100%", height: "clamp(210px, min(56vw, 66dvh), 620px)", position: "relative" }}>
+                        <motion.div style={{ position: "relative", y: videoContainerY, scale: videoContainerScale, width: "100%", maxWidth: 1120, padding: "clamp(56px, 7.5dvh, 76px) clamp(10px, 3.5vw, 20px) 0", zIndex: 10, willChange: "transform", display: "flex", flexDirection: "column", alignItems: "center" }}>
+                            <div style={{ width: "100%", height: "clamp(260px, min(72vw, 66dvh), 620px)", position: "relative" }}>
                                 <Suspense fallback={
                                     <div style={{ width: "100%", height: "100%", borderRadius: 36, background: palette.skeletonBg }} />
                                 }>
@@ -1098,7 +1098,7 @@ export default function LandingPage({ onLaunch }) {
                 <FeaturesSection palette={palette} isDark={isDark} />
                 <SplitPaneFAQ palette={palette} isDark={isDark} />
                 <FinalCTA onLaunch={onLaunch} palette={palette} isDark={isDark} />
-                <footer style={{ padding: "clamp(48px, 7vw, 80px) clamp(16px, 5vw, 24px) calc(env(safe-area-inset-bottom, 0px) + clamp(36px, 5vw, 60px)) clamp(16px, 5vw, 24px)", background: palette.footerBg, backdropFilter: "blur(24px) saturate(170%)", WebkitBackdropFilter: "blur(24px) saturate(170%)", borderTop: `1px solid ${palette.border}`, position: "relative", zIndex: 10, contain: "layout paint style" }}>
+                <footer style={{ padding: "clamp(48px, 7vw, 80px) clamp(16px, 5vw, 24px) calc(env(safe-area-inset-bottom, 0px) + clamp(36px, 5vw, 60px)) clamp(16px, 5vw, 24px)", background: palette.footerBg, backdropFilter: "blur(24px) saturate(170%)", WebkitBackdropFilter: "blur(24px) saturate(170%)", borderTop: `1px solid ${palette.border}`, position: "relative", zIndex: 10 }}>
                     <div style={{ maxWidth: 1400, margin: "0 auto", display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: "clamp(28px, 5vw, 40px)" }}>
                         <div style={{ flex: "1 1 240px", minWidth: 0, maxWidth: 350 }}>
                             <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 20 }}>

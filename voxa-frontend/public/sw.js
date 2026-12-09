@@ -1,5 +1,5 @@
-const CACHE_NAME = 'voxa-shell-v2';
-const SHELL_ASSETS = ['/', '/index.html', '/manifest.webmanifest', '/voxa-logo.png', '/voxa-logo-192.png', '/favicon.png'];
+const CACHE_NAME = 'voxa-shell-v3';
+const SHELL_ASSETS = ['/', '/index.html', '/manifest.webmanifest', '/favicon.svg', '/voxa-logo-192.png'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
