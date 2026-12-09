@@ -343,6 +343,7 @@ const TimelineStepCircle = memo(function TimelineStepCircle({ index, status, pal
 });
 
 const STICKY_MEDIA_QUERY = "(min-width: 960px) and (min-height: 640px)";
+const MOBILE_MEDIA_QUERY = "(max-width: 767px)";
 
 const StickyTimeline = memo(function StickyTimeline({ palette, isDark }) {
     const containerRef = useRef(null);
@@ -358,6 +359,9 @@ const StickyTimeline = memo(function StickyTimeline({ palette, isDark }) {
     const [isStickyDesktop, setIsStickyDesktop] = useState(() => (
         typeof window !== "undefined" ? window.matchMedia(STICKY_MEDIA_QUERY).matches : true
     ));
+    const [isMobileViewport, setIsMobileViewport] = useState(() => (
+        typeof window !== "undefined" ? window.matchMedia(MOBILE_MEDIA_QUERY).matches : false
+    ));
     const isStickyDesktopRef = useRef(isStickyDesktop);
 
     useEffect(() => {
@@ -368,7 +372,13 @@ const StickyTimeline = memo(function StickyTimeline({ palette, isDark }) {
         const mq = window.matchMedia(STICKY_MEDIA_QUERY);
         const onChange = (e) => setIsStickyDesktop(e.matches);
         mq.addEventListener("change", onChange);
-        return () => mq.removeEventListener("change", onChange);
+        const mqMobile = window.matchMedia(MOBILE_MEDIA_QUERY);
+        const onMobileChange = (e) => setIsMobileViewport(e.matches);
+        mqMobile.addEventListener("change", onMobileChange);
+        return () => {
+            mq.removeEventListener("change", onChange);
+            mqMobile.removeEventListener("change", onMobileChange);
+        };
     }, []);
 
     useMotionValueEvent(smoothTimeline, "change", (latest) => {
@@ -611,7 +621,7 @@ const StickyTimeline = memo(function StickyTimeline({ palette, isDark }) {
                         <p style={{ fontSize: "clamp(15px, 3.8vw, 20px)", color: palette.textMuted, margin: 0, letterSpacing: "-0.01em", fontWeight: 400 }}>Three simple steps to absolute productivity.</p>
                     </div>
                     <div className="timeline-nonsticky-body">
-                        {activeVideo && (
+                        {!isMobileViewport && activeVideo && (
                             <div className="timeline-mobile-preview">
                                 <div
                                     style={{
@@ -980,13 +990,13 @@ export default function LandingPage({ onLaunch }) {
                     .timeline-nonsticky-shell { width: 100%; max-width: 1040px; margin: 0 auto; }
                     .timeline-nonsticky-header { text-align: center; margin-bottom: clamp(24px, 4vw, 36px); }
                     .timeline-nonsticky-body { display: flex; flex-direction: column; align-items: center; gap: 28px; }
-                    .timeline-mobile-preview { width: 100%; display: flex; flex-direction: column; align-items: center; order: 1; }
+                    .timeline-mobile-preview { display: none; width: 100%; flex-direction: column; align-items: center; order: 1; }
                     .timeline-steps-list { width: 100%; order: 2; }
-                    @media (min-width: 720px) {
+                    @media (min-width: 768px) {
                         .timeline-nonsticky-header { text-align: left; }
                         .timeline-nonsticky-body { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr); align-items: center; gap: clamp(24px, 4vw, 48px); }
                         .timeline-steps-list { order: 1; }
-                        .timeline-mobile-preview { order: 2; }
+                        .timeline-mobile-preview { display: flex; order: 2; }
                     }
                     @keyframes voxaFloatA { 0%, 100% { transform: translate3d(0, -10px, 0) rotate(-4deg); } 50% { transform: translate3d(0, 10px, 0) rotate(4deg); } }
                     @keyframes voxaFloatB { 0%, 100% { transform: translate3d(0, 10px, 0) rotate(4deg); } 50% { transform: translate3d(0, -10px, 0) rotate(-4deg); } }
