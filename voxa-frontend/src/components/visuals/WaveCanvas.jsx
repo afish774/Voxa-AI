@@ -38,32 +38,10 @@ const WaveCanvas = memo(function WaveCanvas({ phase, ribbonSplit, isAppMuted, st
         let pyBuf = new Float32Array(256);
         let disposed = false;
 
-        const resize = () => {
-            const dpr = Math.min(window.devicePixelRatio || 1, 2);
-            const nextW = canvas.offsetWidth;
-            const nextH = canvas.offsetHeight;
-            sizeRef.current.w = nextW;
-            sizeRef.current.h = nextH;
-            canvas.width = nextW * dpr;
-            canvas.height = nextH * dpr;
-            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-        };
-        resize();
-        const ro = new ResizeObserver(resize);
-        ro.observe(canvas);
-
-        const draw = () => {
-            if (disposed || document.hidden) {
-                rafRef.current = null;
-                return;
-            }
-
+        const renderFrame = () => {
             const s = stateRef.current;
             const { w, h } = sizeRef.current;
-            if (w === 0 || h === 0) {
-                rafRef.current = requestAnimationFrame(draw);
-                return;
-            }
+            if (w === 0 || h === 0) return;
 
             for (let i = 0; i < 4; i++) s.currentColors[i] = lerpColor(s.currentColors[i], s.targetColors[i], 0.025);
             s.currentSpeed = lerp(s.currentSpeed, s.targetSpeed, 0.02);
@@ -165,6 +143,34 @@ const WaveCanvas = memo(function WaveCanvas({ phase, ribbonSplit, isAppMuted, st
             ctx.fillRect(0, 0, w, h);
             ctx.globalCompositeOperation = "source-over";
             ctx.globalAlpha = 1;
+        };
+
+        const resize = () => {
+            const dpr = Math.min(window.devicePixelRatio || 1, 2);
+            const nextW = canvas.offsetWidth;
+            const nextH = canvas.offsetHeight;
+            if (!nextW || !nextH) return;
+            const prevW = sizeRef.current.w;
+            const prevH = sizeRef.current.h;
+            // Prevent mobile browser address-bar show/hide height jitter from wiping the canvas and blinking
+            if (prevW > 0 && nextW === prevW && Math.abs(nextH - prevH) < 140) return;
+            sizeRef.current.w = nextW;
+            sizeRef.current.h = nextH;
+            canvas.width = Math.round(nextW * dpr);
+            canvas.height = Math.round(nextH * dpr);
+            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+            renderFrame();
+        };
+        resize();
+        const ro = new ResizeObserver(resize);
+        ro.observe(canvas);
+
+        const draw = () => {
+            if (disposed || document.hidden) {
+                rafRef.current = null;
+                return;
+            }
+            renderFrame();
             rafRef.current = requestAnimationFrame(draw);
         };
 
@@ -189,7 +195,7 @@ const WaveCanvas = memo(function WaveCanvas({ phase, ribbonSplit, isAppMuted, st
         };
     }, []);
 
-    return <canvas ref={canvasRef} style={{ position: "absolute", top: 0, left: 0, width: "100%", height: "100%", display: "block", pointerEvents: "none", zIndex: 1, transition: "opacity 0.8s", ...style }} />;
+    return <canvas ref={canvasRef} style={{ position: "absolute", top: 0, left: 0, width: "100%", height: "100%", display: "block", pointerEvents: "none", zIndex: 1, transition: "opacity 0.8s", transform: "translate3d(0, 0, 0)", backfaceVisibility: "hidden", WebkitBackfaceVisibility: "hidden", ...style }} />;
 });
 
 export default WaveCanvas;

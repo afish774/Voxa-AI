@@ -201,10 +201,11 @@ const TabletMockup3D = memo(function TabletMockup3D({
       return item;
     };
 
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.25));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2.5));
     renderer.outputColorSpace = SRGBColorSpace;
     renderer.toneMapping = ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.06;
+    renderer.toneMappingExposure = 1.08;
+    const maxAnisotropy = Math.min(16, renderer.capabilities.getMaxAnisotropy?.() || 4);
 
     const domCanvas = renderer.domElement;
     domCanvas.style.width = '100%';
@@ -251,8 +252,8 @@ const TabletMockup3D = memo(function TabletMockup3D({
       bevelEnabled: true,
       bevelThickness: bevelThick,
       bevelSize: bevelThick,
-      bevelSegments: 2,
-      curveSegments: 12,
+      bevelSegments: 4,
+      curveSegments: 20,
     }));
     bodyGeom.translate(0, 0, -innerExtrudeDepth / 2);
 
@@ -320,7 +321,7 @@ const TabletMockup3D = memo(function TabletMockup3D({
     tabletGroup.add(volUp, volDown);
 
     // 4. Crisp Rounded Video Screen + Crossfade Overlay + Glass Specular Layer
-    const screenGeom = track(createNormalizedRoundedPlane(screenW, screenH, screenR, 12));
+    const screenGeom = track(createNormalizedRoundedPlane(screenW, screenH, screenR, 24));
     const videoElements = [];
     const videoTextures = [];
     const videoListeners = [];
@@ -335,17 +336,18 @@ const TabletMockup3D = memo(function TabletMockup3D({
       vid.preload = idx === initIdx ? 'auto' : 'metadata';
       vid.crossOrigin = 'anonymous';
 
-      if (item.webm) {
-        const webmSource = document.createElement('source');
-        webmSource.src = item.webm;
-        webmSource.type = 'video/webm';
-        vid.appendChild(webmSource);
-      }
+      // Prefer sharper H.264 MP4 (hardware-decoded on mobile/desktop) with WebM fallback
       if (item.mp4) {
         const mp4Source = document.createElement('source');
         mp4Source.src = item.mp4;
         mp4Source.type = 'video/mp4';
         vid.appendChild(mp4Source);
+      }
+      if (item.webm) {
+        const webmSource = document.createElement('source');
+        webmSource.src = item.webm;
+        webmSource.type = 'video/webm';
+        vid.appendChild(webmSource);
       }
       if (!item.webm && !item.mp4 && item.src) {
         vid.src = item.src;
@@ -355,6 +357,7 @@ const TabletMockup3D = memo(function TabletMockup3D({
       tex.colorSpace = SRGBColorSpace;
       tex.minFilter = LinearFilter;
       tex.magFilter = LinearFilter;
+      tex.anisotropy = maxAnisotropy;
       tex.generateMipmaps = false;
       tex.wrapS = ClampToEdgeWrapping;
       tex.wrapT = ClampToEdgeWrapping;
@@ -390,14 +393,14 @@ const TabletMockup3D = memo(function TabletMockup3D({
     topScreen.visible = false;
     tabletGroup.add(topScreen);
 
-    const glassGeom = track(createNormalizedRoundedPlane(screenW, screenH, screenR, 12));
+    const glassGeom = track(createNormalizedRoundedPlane(screenW, screenH, screenR, 24));
     const glassMat = track(new MeshStandardMaterial({
       color: 0xffffff,
       transparent: true,
-      opacity: 0.08,
-      roughness: 0.08,
-      metalness: 0.1,
-      envMapIntensity: 1.25,
+      opacity: 0.032,
+      roughness: 0.06,
+      metalness: 0.08,
+      envMapIntensity: 0.85,
       depthWrite: false,
     }));
     const glassOverlay = new Mesh(glassGeom, glassMat);
@@ -552,7 +555,7 @@ const TabletMockup3D = memo(function TabletMockup3D({
       tabletGroup.position.y = floatY;
       tabletGroup.position.z = 0;
       tabletGroup.scale.setScalar(baseScale * pulseScale);
-      glassMat.opacity = 0.08 + Math.sin(m.stepPulse * Math.PI) * 0.08;
+      glassMat.opacity = 0.032 + Math.sin(m.stepPulse * Math.PI) * 0.05;
 
       // Update ground shadow depth & opacity from floating height
       if (shadowMesh && shadowMat) {
@@ -751,8 +754,8 @@ const TabletMockup3D = memo(function TabletMockup3D({
               playsInline
               style={{ width: '100%', height: '100%', objectFit: 'cover', borderRadius: 16 }}
             >
-              {activeVideo.webm && <source src={activeVideo.webm} type="video/webm" />}
               {activeVideo.mp4 && <source src={activeVideo.mp4} type="video/mp4" />}
+              {activeVideo.webm && <source src={activeVideo.webm} type="video/webm" />}
               {!activeVideo.webm && !activeVideo.mp4 && activeVideo.src && (
                 <source src={activeVideo.src} type="video/mp4" />
               )}
