@@ -185,8 +185,8 @@ export const createReminderTool = (userId) =>
       description: 'Saves a reminder or to-do task for the user. Include delayMinutes or dueTimeISO whenever a time is mentioned (e.g., "in 5 minutes" -> delayMinutes: 5) so Voxa alerts them automatically.',
       schema: z.object({
         task: z.string().describe('The specific task to remember.'),
-        delayMinutes: z.number().optional().describe('Minutes from now when the reminder should trigger (e.g., 5 for "in 5 minutes").'),
-        dueTimeISO: z.string().optional().describe('Optional ISO-8601 timestamp if a specific clock time/date is given.'),
+        delayMinutes: z.number().nullish().describe('Minutes from now when the reminder should trigger (e.g., 5 for "in 5 minutes").'),
+        dueTimeISO: z.string().nullish().describe('Optional ISO-8601 timestamp if a specific clock time/date is given.'),
       }),
     }
   );
@@ -656,10 +656,10 @@ export const getSportsDataTool = tool(
     schema: z.object({
       sport: z.string().describe("'cricket', 'football', or 'basketball'."),
       query: z.string().describe("User's original query verbatim."),
-      temporal_intent: z.enum(['past', 'live', 'future', 'any']),
-      tournament: z.string(),
-      team_mentions: z.array(z.string()),
-      specific_date: z.string().optional(),
+      temporal_intent: z.enum(['past', 'live', 'future', 'any']).nullish(),
+      tournament: z.string().nullish(),
+      team_mentions: z.array(z.string()).nullish(),
+      specific_date: z.string().nullish(),
     }),
   }
 );
@@ -755,8 +755,8 @@ export const getNewsTool = tool(
     name: 'get_news',
     description: 'Fetches latest news headlines by category or specific search query.',
     schema: z.object({
-      query: z.string().optional().describe("Search query or topic keyword. Leave empty if just asking for a category."),
-      category: z.string().optional().describe("News category: technology, sports, business, health, entertainment, world, nation, science."),
+      query: z.string().nullish().describe("Search query or topic keyword. Leave empty if just asking for a category."),
+      category: z.string().nullish().describe("News category: technology, sports, business, health, entertainment, world, nation, science."),
     }),
   }
 );
@@ -802,7 +802,7 @@ export const getMovieTool = tool(
     description: 'Fetches IMDb rating, Rotten Tomatoes score, cast, plot, director, and runtime for any movie or TV show.',
     schema: z.object({
       title: z.string().describe('Movie or show title.'),
-      type: z.string().optional().describe('"movie" or "series".'),
+      type: z.string().nullish().describe('"movie" or "series".'),
     }),
   }
 );
@@ -955,7 +955,7 @@ export const getRecipeTool = tool(
     description: 'Finds a recipe by dish name or main ingredient.',
     schema: z.object({
       query: z.string().describe('Dish name or ingredient.'),
-      searchType: z.string().optional().describe('"name" or "ingredient".'),
+      searchType: z.string().nullish().describe('"name" or "ingredient".'),
     }),
   }
 );
@@ -1003,8 +1003,8 @@ export const getStockTool = tool(
     name: 'get_stock_price',
     description: 'Fetches live prices for Indian (NSE/BSE) and global stocks, and market indices.',
     schema: z.object({
-      symbol: z.string().optional().describe('Ticker symbol e.g. "AAPL".'),
-      companyName: z.string().optional().describe('Company name e.g. "Apple".'),
+      symbol: z.string().nullish().describe('Ticker symbol e.g. "AAPL".'),
+      companyName: z.string().nullish().describe('Company name e.g. "Apple".'),
     }),
   }
 );
@@ -1139,10 +1139,10 @@ export const getCountdownTool = tool(
     name: 'get_countdown',
     description: 'Starts a live countdown timer/counter (pass durationSeconds for timers like "set a timer for 30 seconds" or "5 minute countdown") OR calculates days/weeks/hours until or since any calendar date (pass targetDate as YYYY-MM-DD).',
     schema: z.object({
-      durationSeconds: z.number().optional().describe('Duration in seconds for a live timer/counter e.g. 30, 300, 1500.'),
-      targetDate: z.string().optional().describe('Calendar date in YYYY-MM-DD format (IST) for date countdowns.'),
-      label: z.string().optional().describe('Timer or event name e.g. "Tea Timer", "Pomodoro", "New Year".'),
-      isPastQuery: z.boolean().optional(),
+      durationSeconds: z.number().nullish().describe('Duration in seconds for a live timer/counter e.g. 30, 300, 1500.'),
+      targetDate: z.string().nullish().describe('Calendar date in YYYY-MM-DD format (IST) for date countdowns.'),
+      label: z.string().nullish().describe('Timer or event name e.g. "Tea Timer", "Pomodoro", "New Year".'),
+      isPastQuery: z.boolean().nullish(),
     }),
   }
 );
@@ -1276,12 +1276,12 @@ export const createFitnessTool = (userId) =>
       description: 'log_workout: logs exercise. calorie_lookup: nutrition data. summary: weekly workout stats.',
       schema: z.object({
         mode: z.string().describe('log_workout, calorie_lookup, or summary'),
-        exercise: z.string().optional(),
-        duration: z.number().optional(),
-        sets: z.number().optional(),
-        reps: z.number().optional(),
-        foodQuery: z.string().optional(),
-        unit: z.string().optional(),
+        exercise: z.string().nullish(),
+        duration: z.number().nullish(),
+        sets: z.number().nullish(),
+        reps: z.number().nullish(),
+        foodQuery: z.string().nullish(),
+        unit: z.string().nullish(),
       }),
     }
   );
@@ -1489,11 +1489,11 @@ export const createFinanceTool = (userId) =>
       description: 'log: records expense/income. summary: shows spending report for week or month.',
       schema: z.object({
         mode: z.string().describe('"log" or "summary"'),
-        transactionType: z.string().optional().describe('"expense" or "income"'),
-        amount: z.number().optional(),
-        category: z.string().optional(),
-        description: z.string().optional(),
-        period: z.string().optional().describe('"week" or "month"'),
+        transactionType: z.string().nullish().describe('"expense" or "income"'),
+        amount: z.number().nullish(),
+        category: z.string().nullish(),
+        description: z.string().nullish(),
+        period: z.string().nullish().describe('"week" or "month"'),
       }),
     }
   );
@@ -1778,13 +1778,13 @@ export const calculateTool = tool(
     // 🚀 QA FIX: .passthrough() completely solves Zod validation crashing on hallucinated LLM variables
     schema: z.object({
       calculationType: z.string(),
-      expression: z.string().optional(),
-      num1: z.union([z.number(), z.string()]).optional().describe('First number. Pass as number or string.'),
-      num2: z.union([z.number(), z.string()]).optional().describe('Second number. Pass as number or string.'),
-      num3: z.union([z.number(), z.string()]).optional().describe('Third number. Pass as number or string.'),
-      operator: z.string().optional(),
-      unitFrom: z.string().optional(),
-      unitTo: z.string().optional(),
+      expression: z.string().nullish(),
+      num1: z.union([z.number(), z.string()]).nullish().describe('First number. Pass as number or string.'),
+      num2: z.union([z.number(), z.string()]).nullish().describe('Second number. Pass as number or string.'),
+      num3: z.union([z.number(), z.string()]).nullish().describe('Third number. Pass as number or string.'),
+      operator: z.string().nullish(),
+      unitFrom: z.string().nullish(),
+      unitTo: z.string().nullish(),
     }).passthrough(),
   }
 );
@@ -1860,7 +1860,7 @@ export const getDailyBriefingTool = tool(
     description: 'Generates a multi-domain morning briefing including weather, news, and crypto.',
     schema: z.object({
       location: z.string().describe('User city for weather.'),
-      cryptoCoin: z.string().optional().describe('Favorite coin e.g. "bitcoin".')
+      cryptoCoin: z.string().nullish().describe('Favorite coin e.g. "bitcoin".')
     }),
   }
 );
@@ -1953,11 +1953,11 @@ export const createCalendarTool = (userId) =>
       description: 'Reads schedule or creates events on Google Calendar.',
       schema: z.object({
         mode: z.enum(['get_schedule', 'create_event', 'find_free_slots']).describe('Action to perform.'),
-        dateRange: z.enum(['today', 'tomorrow', 'week']).optional(),
-        startTime: z.string().optional().describe('ISO 8601 string for event start.'),
-        endTime: z.string().optional().describe('ISO 8601 string for event end.'),
-        summary: z.string().optional().describe('Event title.'),
-        description: z.string().optional()
+        dateRange: z.enum(['today', 'tomorrow', 'week']).nullish(),
+        startTime: z.string().nullish().describe('ISO 8601 string for event start.'),
+        endTime: z.string().nullish().describe('ISO 8601 string for event end.'),
+        summary: z.string().nullish().describe('Event title.'),
+        description: z.string().nullish()
       }),
     }
   );
@@ -2015,8 +2015,8 @@ export const getNearbyPlacesTool = tool(
     description: 'Finds restaurants, hospitals, shops, or places of interest using Google Places API.',
     schema: z.object({
       query: z.string().describe('e.g. "coffee shops", "hospitals", "parks"'),
-      location: z.string().optional().describe('City name or "lat,lng" string. Check user memory first!'),
-      radius: z.number().optional().describe('Search radius in kilometers. Default 5.')
+      location: z.string().nullish().describe('City name or "lat,lng" string. Check user memory first!'),
+      radius: z.number().nullish().describe('Search radius in kilometers. Default 5.')
     }),
   }
 );
@@ -2091,9 +2091,9 @@ export const getMusicTool = tool(
     description: 'Fetches artist biographies, top albums, song details, and lyrics.',
     schema: z.object({
       queryType: z.enum(['artist_info', 'song_info', 'lyrics']).describe('Type of music query.'),
-      artist: z.string().optional().describe('Name of the artist/band.'),
-      song: z.string().optional().describe('Name of the song.'),
-      album: z.string().optional()
+      artist: z.string().nullish().describe('Name of the artist/band.'),
+      song: z.string().nullish().describe('Name of the song.'),
+      album: z.string().nullish()
     }),
   }
 );
@@ -2145,10 +2145,10 @@ export const getImageTool = tool(
         'photorealistic', 'anime', 'oil painting', 'watercolor',
         'sketch', 'digital art', 'cinematic', 'pixel art',
         'minimalist', 'fantasy', 'portrait',
-      ]).optional().describe('Visual style for the generated image.'),
-      width: z.number().optional().describe('Image width in pixels (256-1440). Default: 1024.'),
-      height: z.number().optional().describe('Image height in pixels (256-1440). Default: 1024.'),
-      model: z.enum(['flux', 'turbo', 'flux-realism']).optional().describe('Image generation model to use. Default: flux.')
+      ]).nullish().describe('Visual style for the generated image.'),
+      width: z.number().nullish().describe('Image width in pixels (256-1440). Default: 1024.'),
+      height: z.number().nullish().describe('Image height in pixels (256-1440). Default: 1024.'),
+      model: z.enum(['flux', 'turbo', 'flux-realism']).nullish().describe('Image generation model to use. Default: flux.')
     }),
   }
 );
