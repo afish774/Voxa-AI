@@ -45,9 +45,9 @@ const CryptoCard = ({ coin, symbol, price, change, sparklineData }) => {
   const logoUrls = useMemo(() => (
     resolvedSymbol
       ? [
-          `https://raw.githubusercontent.com/spothq/cryptocurrency-icons/master/svg/color/${resolvedSymbol}.svg`,
-          `https://assets.coincap.io/assets/icons/${resolvedSymbol}@2x.png`,
-        ]
+        `https://raw.githubusercontent.com/spothq/cryptocurrency-icons/master/svg/color/${resolvedSymbol}.svg`,
+        `https://assets.coincap.io/assets/icons/${resolvedSymbol}@2x.png`,
+      ]
       : []
   ), [resolvedSymbol]);
   const [logoIndex, setLogoIndex] = useState(0);
